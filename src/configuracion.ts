@@ -12,7 +12,9 @@ export interface Configuracion {
 // en desarrollo: la API arranca igual y solo fallan los endpoints que las usan.
 export default (): Configuracion => ({
   puerto: Number(process.env.PORT ?? 3000),
-  corsOrigenes: (process.env.CORS_ORIGENES ?? 'http://localhost:5173')
+  corsOrigenes: (
+    process.env.CORS_ORIGENES ?? 'http://localhost:5173,http://localhost:4173'
+  )
     .split(',')
     .map((origen) => origen.trim())
     .filter(Boolean),
