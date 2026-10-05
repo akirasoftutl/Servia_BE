@@ -1,0 +1,24 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthModule } from './auth/auth.module.js';
+import { FirebaseAuthGuard } from './comun/auth/firebase-auth.guard.js';
+import { ComunModule } from './comun/comun.module.js';
+import configuracion from './configuracion.js';
+import { NegociosModule } from './negocios/negocios.module.js';
+import { SaludModule } from './salud/salud.module.js';
+import { UsuariosModule } from './usuarios/usuarios.module.js';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, load: [configuracion] }),
+    ComunModule,
+    SaludModule,
+    AuthModule,
+    UsuariosModule,
+    NegociosModule,
+  ],
+  // Todas las rutas piden un token de Firebase, salvo las marcadas con @Publico().
+  providers: [{ provide: APP_GUARD, useClass: FirebaseAuthGuard }],
+})
+export class AppModule {}

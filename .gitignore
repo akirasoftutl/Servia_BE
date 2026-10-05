@@ -1,0 +1,20 @@
+# Dependencias y compilados
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Variables de entorno y credenciales: nunca se suben
+.env
+.env.*
+!.env.example
+*-firebase-adminsdk-*.json
+service-account*.json
+cuenta-de-servicio*.json
+
+# Sistema y editores
+.DS_Store
+*.log
+.idea/
+.vscode/*
+!.vscode/extensions.json
