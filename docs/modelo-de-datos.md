@@ -24,9 +24,9 @@ La API (`Servia_BE`) es la única pieza autorizada para escribir en Firestore. L
 4. **Las fechas y horas reales se almacenan como `Timestamp` en UTC.**
 5. **Los horarios semanales se expresan como horas locales del negocio** (`HH:mm`). La API convierte las fechas de reserva a UTC.
 6. **Una reserva conserva una copia del servicio reservado**, incluyendo nombre, precio y duración, para preservar el historial aunque el servicio cambie posteriormente.
-7. **Las reservas `pendiente` y `confirmada` ocupan el horario.**
+7. **Las reservas `pendiente` y `confirmada` ocupan el horario.** Los demás estados lo liberan (RN-41, D2).
 8. **No se permiten traslapes** entre reservas activas del mismo negocio.
-9. Una reserva pendiente tiene `venceEn` y expira como máximo dos horas después de su creación, o antes si la cita comienza antes.
+9. Una reserva pendiente tiene `venceEn` y expira como máximo dos horas después de su creación, o antes si la cita comienza antes. Al vencer pasa a `rechazada_vencimiento` (RN-58).
 10. La duración de una reserva se obtiene del servicio al crearla y se congela en la reserva.
 
 ## 3. Estructura de colecciones
@@ -58,10 +58,10 @@ El documento utiliza como ID el mismo `uid` entregado por Firebase Authenticatio
 | Campo | Tipo Firestore | Requerido | Descripción |
 |---|---|---:|---|
 | `tipo` | string | Sí | `cliente` o `negocio`. Debe coincidir con el custom claim `tipo`. |
-| `nombre` | string | Sí | Nombre del usuario o responsable de la cuenta. |
+| `nombre` | string | Sí | Nombre del cliente. En una cuenta de negocio, el nombre del negocio que se captura al registrarse (MVP-02). |
 | `correo` | string | Sí | Correo de la cuenta. La unicidad la administra Firebase Authentication. |
-| `telefono` | string | No | Teléfono de contacto. |
-| `activo` | boolean | Sí | Indica si la cuenta puede utilizar el sistema. |
+| `telefono` | string | Sí | Teléfono de contacto (MVP-01, MVP-02). |
+| `activo` | boolean | Sí | Indica si la cuenta puede utilizar el sistema. Al desactivarla, la API también deshabilita al usuario en Firebase Authentication para que no pueda iniciar sesión (RN-08, MVP-03). |
 | `creadoEn` | timestamp | Sí | Fecha de creación en UTC. |
 | `actualizadoEn` | timestamp | Sí | Última actualización en UTC. |
 
@@ -138,7 +138,7 @@ Catálogo de categorías de negocios.
 
 ```json
 {
-  "nombre": "Belleza",
+  "nombre": "Cuidado del Cabello y Barba",
   "orden": 1,
   "activo": true,
   "creadoEn": "Timestamp"
@@ -147,31 +147,48 @@ Catálogo de categorías de negocios.
 
 La categoría se referencia desde `negocios.categoriaId`.
 
+### Catálogo inicial
+
+Sector **Belleza y Bienestar Lifestyle** (D7, aprobado por el PO el 06/10/2026). El catálogo completo, con sus subcategorías, está en `docs/producto.md` de Servia_Contexto. La API carga estos documentos al iniciar si no existen:
+
+| ID | `nombre` | `orden` |
+|---|---|---:|
+| `cabello-barba` | Cuidado del Cabello y Barba | 1 |
+| `estetica-facial-corporal` | Estética Facial y Corporal | 2 |
+| `unas-pestanas-cejas` | Uñas, Pestañas y Cejas | 3 |
+| `fitness` | Fitness y Acondicionamiento Físico | 4 |
+| `maquillaje-imagen` | Maquillaje e Imagen Personal | 5 |
+
+**Pendiente del PO:** decidir si el negocio elige solo la categoría o también una subcategoría. Si elige subcategoría, se agrega `subcategorias` (array de `{ id, nombre }`) a cada categoría y `subcategoriaId` al negocio; el filtro de búsqueda sigue siendo por `categoriaId`.
+
 ---
 
 ## 7. `negocios/{id}`
 
 Representa el perfil público y operativo de un negocio.
 
-El ID del documento es un identificador de negocio independiente del `uid` del propietario.
+El ID del documento es el **`uid` del dueño**. Así cada cuenta de negocio tiene exactamente un negocio y las reglas comprueban la propiedad sin leer otro documento.
+
+El documento se crea al registrarse (MVP-02) con `nombre`, `telefono`, `perfilCompleto: false` y `visible: false`. El resto se llena al completar el perfil (MVP-06).
 
 ### Campos
 
 | Campo | Tipo | Requerido | Descripción |
 |---|---|---:|---|
-| `uidDueno` | string | Sí | UID del usuario de Firebase propietario del negocio. |
+| `uidDueno` | string | Sí | UID del dueño. Es igual al ID del documento; se guarda también como campo para las consultas. |
 | `nombre` | string | Sí | Nombre comercial. |
-| `descripcion` | string | No | Descripción del negocio. |
-| `categoriaId` | string | Sí | ID de `categorias/{id}`. |
+| `descripcion` | string | Perfil completo | Descripción del negocio. |
+| `categoriaId` | string | Perfil completo | ID de `categorias/{id}` (D7). |
 | `telefono` | string | Sí | Teléfono de contacto. |
-| `correoContacto` | string | No | Correo público del negocio. |
-| `direccion` | string | No | Dirección visible. |
-| `zonaHoraria` | string | Sí | Zona horaria IANA utilizada para interpretar horarios locales. |
+| `correoContacto` | string | Perfil completo | Correo público del negocio. |
+| `direccion` | string | Perfil completo | Dirección en texto (D8). |
+| `zonaHoraria` | string | Sí | Zona horaria IANA para interpretar el horario local. Por defecto `America/Mexico_City`, la del sistema. |
 | `activo` | boolean | Sí | Indica si el negocio está activo. |
-| `perfilCompleto` | boolean | Sí | Indica si cumple los datos mínimos para publicarse. |
+| `perfilCompleto` | boolean | Sí | `true` cuando tiene nombre, descripción, categoría, teléfono, correo de contacto y dirección (RN-10, MVP-06). Sin perfil completo no puede crear servicios (MVP-07). |
 | `aceptaReservas` | boolean | Sí | Indica si recibe nuevas solicitudes de reserva. |
 | `tieneHorario` | boolean | Sí | Indica si tiene horario configurado. |
 | `serviciosActivos` | number | Sí | Cantidad de servicios activos. |
+| `visible` | boolean | Sí | `activo && perfilCompleto && serviciosActivos > 0`. Solo los negocios visibles aparecen en la lista y la búsqueda (RN-11, MVP-13). La API lo recalcula cada vez que cambia alguno de esos campos. |
 | `palabrasClave` | array<string> | Sí | Palabras normalizadas para búsqueda. |
 | `creadoEn` | timestamp | Sí | Fecha de creación. |
 | `actualizadoEn` | timestamp | Sí | Última actualización. |
@@ -183,19 +200,20 @@ El ID del documento es un identificador de negocio independiente del `uid` del p
   "uidDueno": "firebase-user-uid",
   "nombre": "Salón XYZ",
   "descripcion": "Salón de belleza",
-  "categoriaId": "belleza",
+  "categoriaId": "cabello-barba",
   "telefono": "4771234567",
   "correoContacto": "contacto@example.com",
   "direccion": "Dirección del negocio",
   "zonaHoraria": "America/Mexico_City",
   "activo": true,
   "perfilCompleto": true,
+  "visible": true,
   "aceptaReservas": true,
   "tieneHorario": true,
   "serviciosActivos": 2,
   "palabrasClave": [
     "salon",
-    "belleza",
+    "xyz",
     "corte",
     "cabello"
   ],
@@ -227,6 +245,15 @@ puede producir:
 
 La búsqueda con `array-contains` no es un motor de búsqueda de texto completo. Para el MVP se limita a coincidencia por palabra normalizada.
 
+### Campos obligatorios
+
+- **Sí:** se guarda desde el registro del negocio.
+- **Perfil completo:** puede faltar mientras el negocio completa su perfil, pero sin él `perfilCompleto` es `false` y el negocio no puede publicar servicios. La API le dice qué le falta (MVP-06).
+
+### Acepta reservas
+
+El negocio se muestra como "Acepta reservas" y recibe solicitudes solo si `visible`, `tieneHorario` y `aceptaReservas` son `true` (RN-13, RN-14, RN-25, MVP-12, MVP-13).
+
 ---
 
 ## 8. `negocios/{negocioId}/servicios/{servicioId}`
@@ -238,9 +265,9 @@ Representa los servicios ofrecidos por un negocio.
 | Campo | Tipo | Requerido | Descripción |
 |---|---|---:|---|
 | `nombre` | string | Sí | Nombre del servicio. |
-| `descripcion` | string | No | Descripción del servicio. |
-| `precio` | number | Sí | Precio actual. Debe ser mayor o igual a 0. |
-| `duracionMin` | number | Sí | Duración en minutos. Debe ser mayor que 0. |
+| `descripcion` | string | Sí | Descripción del servicio (RN-18, MVP-07). |
+| `precio` | number | Sí | Precio actual. Debe ser mayor o igual a 0 (RN-19). |
+| `duracionMin` | number | Sí | Duración en minutos. Debe ser mayor que 0 (RN-20). |
 | `activo` | boolean | Sí | Indica si puede reservarse. |
 | `tuvoReservas` | boolean | Sí | Indica si el servicio tiene historial de reservas. |
 | `creadoEn` | timestamp | Sí | Fecha de creación. |
@@ -265,7 +292,8 @@ Representa los servicios ofrecidos por un negocio.
 
 - Un servicio pertenece a exactamente un negocio por su ruta.
 - Un servicio inactivo no puede utilizarse para crear nuevas reservas.
-- Si un servicio ya tiene reservas, se recomienda desactivarlo en lugar de eliminarlo para conservar el historial.
+- Un servicio solo se elimina si `tuvoReservas` es `false`. Si ya tuvo reservas, no se puede eliminar: se desactiva para conservar el historial (D6, RN-23, RN-24).
+- Al activar, desactivar o eliminar un servicio, la API actualiza `serviciosActivos`, `visible` y `palabrasClave` del negocio (MVP-09).
 - `precio` y `duracionMin` se copian a la reserva al momento de crearla.
 
 ---
@@ -353,15 +381,15 @@ Es la colección central del flujo de reservas.
 
 | Campo | Tipo | Requerido | Descripción |
 |---|---|---:|---|
-| `folio` | string | Sí | Identificador visible para el usuario. |
+| `folio` | string | Sí | Identificador corto que se le muestra al cliente. Lo genera la API: `SRV-` y 6 caracteres en mayúsculas, sin `0`, `O`, `1` ni `I` para que no se confundan (por ejemplo `SRV-7KQ2MX`). Se comprueba que no exista dentro de la misma transacción que crea la reserva. |
 | `clienteUid` | string | Sí | UID del cliente que solicita la reserva. |
 | `negocioId` | string | Sí | ID del negocio. |
 | `servicio` | map | Sí | Snapshot del servicio reservado. |
 | `inicio` | timestamp | Sí | Inicio de la cita en UTC. |
 | `fin` | timestamp | Sí | Fin de la cita en UTC. |
-| `estado` | string | Sí | `pendiente`, `confirmada`, `rechazada`, `cancelada` o `completada`. |
+| `estado` | string | Sí | `pendiente`, `confirmada`, `rechazada`, `rechazada_vencimiento`, `cancelada` o `completada` (RN-48). |
 | `observaciones` | string | No | Observaciones del cliente. |
-| `motivo` | string | No | Motivo asociado a rechazo o cancelación. |
+| `motivo` | string | No | Motivo del rechazo o de la cancelación por el negocio. Obligatorio en esos dos casos (MVP-24, MVP-26). |
 | `venceEn` | timestamp | Sí | Momento máximo en que una reserva pendiente puede ser aceptada. |
 | `creadaEn` | timestamp | Sí | Fecha de creación. |
 | `actualizadaEn` | timestamp | Sí | Última actualización. |
@@ -385,16 +413,17 @@ El snapshot evita que los cambios posteriores del servicio alteren el historial 
 
 ```text
 pendiente
-    ├── confirmada
-    ├── rechazada
-    └── cancelada
+    ├── confirmada              el negocio acepta y el horario sigue disponible (RN-61)
+    ├── rechazada               el negocio rechaza, con motivo
+    ├── rechazada_vencimiento   pasan 2 h o llega la hora de la cita (RN-58)
+    └── cancelada               el cliente la retira antes de la cita (D4)
 
 confirmada
-    ├── completada
-    └── cancelada
+    ├── completada              el negocio la marca después de la hora de inicio (MVP-27)
+    └── cancelada               el cliente hasta 24 h antes; el negocio antes de la cita, con motivo (D4, RN-50)
 ```
 
-Una reserva `rechazada`, `cancelada` o `completada` no vuelve a `pendiente` ni a `confirmada`.
+Una reserva `rechazada`, `rechazada_vencimiento`, `cancelada` o `completada` no vuelve a `pendiente` ni a `confirmada`, y una `completada` no se modifica (RN-52 a RN-54, RN-59).
 
 ### Vencimiento
 
@@ -410,12 +439,13 @@ Cuando `venceEn` pasa:
 
 ```json
 {
-  "estado": "rechazada",
-  "motivo": "VENCIMIENTO"
+  "estado": "rechazada_vencimiento"
 }
 ```
 
-La API programada revisa las pendientes vencidas y la API también debe comprobar `venceEn` al consultar o intentar confirmar una reserva, para evitar depender únicamente de la tarea programada.
+El horario se libera y el cliente recibe el aviso `RESERVA_VENCIDA` (MVP-25).
+
+La tarea programada de la API revisa cada minuto las pendientes vencidas (`estado == "pendiente"` y `venceEn <= ahora`) y la API también debe comprobar `venceEn` al consultar o intentar confirmar una reserva, para evitar depender únicamente de la tarea programada.
 
 ### No traslapes
 
@@ -453,13 +483,17 @@ Representa una notificación asociada a un usuario.
 
 ### Tipos iniciales
 
-```text
-NUEVA_RESERVA
-RESERVA_CONFIRMADA
-RESERVA_RECHAZADA
-RESERVA_CANCELADA
-RESERVA_VENCIDA
-```
+| Tipo | Destinatario | Cuándo |
+|---|---|---|
+| `SOLICITUD_REGISTRADA` | Cliente | Su solicitud se registró (MVP-28) |
+| `RESERVA_CONFIRMADA` | Cliente | El negocio aceptó (MVP-28) |
+| `RESERVA_RECHAZADA` | Cliente | El negocio rechazó; el cuerpo lleva el motivo (MVP-28) |
+| `RESERVA_VENCIDA` | Cliente | La solicitud venció (MVP-25, MVP-28) |
+| `RESERVA_CANCELADA_NEGOCIO` | Cliente | El negocio canceló; el cuerpo lleva el motivo (MVP-26, MVP-28) |
+| `NUEVA_SOLICITUD` | Negocio | Llegó una solicitud nueva (MVP-29) |
+| `RESERVA_CANCELADA_CLIENTE` | Negocio | El cliente retiró o canceló una reserva (MVP-21, MVP-29) |
+
+Para un negocio, `uid` es el `uid` del dueño, que también es el ID del negocio.
 
 La API crea las notificaciones y envía el push correspondiente mediante FCM.
 
@@ -472,7 +506,7 @@ usuarios
    │
    ├── 1:N tokens
    │
-   └── 1:1 lógica con negocio mediante negocios.uidDueno
+   └── 1:1 con negocio: el ID del negocio es el uid del dueño
 
 categorias
    │
@@ -554,17 +588,42 @@ negocioId == "negocio-123"
 estado == "confirmada"
 ```
 
-### 14.4 Búsqueda de negocios
+### 14.4 Lista y búsqueda de negocios
 
-Para una búsqueda por palabra y categoría:
+Lista paginada (MVP-13), opcionalmente filtrada por categoría (MVP-14):
 
 ```text
-activo == true
-categoriaId == <categoriaId>
+visible == true
+[categoriaId == <categoriaId>]
+orderBy nombre ASC
+limit <n>, startAfter <último de la página anterior>
+```
+
+Búsqueda por palabra, opcionalmente combinada con la categoría (MVP-14):
+
+```text
+visible == true
+[categoriaId == <categoriaId>]
 palabrasClave array-contains <palabraNormalizada>
 ```
 
 La búsqueda no pretende reemplazar un buscador de texto completo.
+
+### 14.5 Pendientes vencidas (tarea programada)
+
+```text
+estado == "pendiente"
+venceEn <= <ahora>
+```
+
+### 14.6 Avisos de un usuario
+
+```text
+uid == <uid>
+orderBy creadaEn DESC
+```
+
+Los no leídos se cuentan con `uid == <uid>` y `leida == false`.
 
 ---
 
@@ -583,9 +642,16 @@ firestore.indexes.json
 | `reservas` | `negocioId ASC`, `inicio ASC` | Disponibilidad por fecha |
 | `reservas` | `clienteUid ASC`, `inicio DESC` | Reservas del cliente |
 | `reservas` | `negocioId ASC`, `estado ASC`, `inicio ASC` | Reservas del negocio por estado |
-| `negocios` | `activo ASC`, `categoriaId ASC`, `palabrasClave CONTAINS` | Búsqueda por categoría y palabra |
+| `reservas` | `estado ASC`, `venceEn ASC` | Pendientes vencidas |
+| `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
+| `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
+| `negocios` | `visible ASC`, `categoriaId ASC`, `nombre ASC` | Lista filtrada por categoría |
+| `negocios` | `visible ASC`, `palabrasClave CONTAINS` | Búsqueda por palabra |
+| `negocios` | `visible ASC`, `categoriaId ASC`, `palabrasClave CONTAINS` | Búsqueda por palabra y categoría |
 
-Los índices simples de campos individuales son administrados automáticamente por Firestore en la configuración estándar, por lo que no se duplican innecesariamente en el archivo de índices. citeturn0search3turn0search5
+Para desplegar las reglas y los índices: `firebase deploy --only firestore` desde la raíz del repo (`firebase.json` apunta a los dos archivos).
+
+Los índices simples de campos individuales son administrados automáticamente por Firestore en la configuración estándar, por lo que no se duplican innecesariamente en el archivo de índices.
 
 ---
 
@@ -607,7 +673,7 @@ Flutter / React
    Firestore
 ```
 
-El SDK de servidor utilizado por la API no está sujeto a las reglas de Firestore de los clientes; la autorización del servidor se realiza mediante IAM/credenciales y las reglas de negocio de la API. citeturn0search0
+El SDK de servidor utilizado por la API no está sujeto a las reglas de Firestore de los clientes; la autorización del servidor se realiza mediante IAM/credenciales y las reglas de negocio de la API.
 
 ### Lecturas directas permitidas
 
@@ -616,13 +682,13 @@ Las lecturas directas desde aplicaciones se limitan a documentos privados del us
 - `usuarios/{uid}` propio;
 - `usuarios/{uid}/tokens/*` propios, si alguna app necesita leerlos;
 - `reservas/*` donde `clienteUid` sea el usuario autenticado;
-- `reservas/*` donde `negocioId` corresponda a un negocio cuyo `uidDueno` sea el usuario autenticado;
+- `reservas/*` donde `negocioId` sea el `uid` del usuario autenticado (su negocio);
 - `notificaciones/*` donde `uid` sea el usuario autenticado;
 - datos del propio negocio y sus subcolecciones para el usuario propietario.
 
 Las operaciones de escritura desde clientes permanecen denegadas.
 
-Las reglas de Firestore no funcionan como filtros: una consulta debe estar construida de forma que sus resultados potenciales cumplan la regla de seguridad. citeturn0search1
+Las reglas de Firestore no funcionan como filtros: una consulta debe estar construida de forma que sus resultados potenciales cumplan la regla de seguridad.
 
 ---
 
@@ -653,8 +719,8 @@ Para mantener el modelo simple durante el MVP:
 2. Un negocio tiene un solo propietario.
 3. Un negocio maneja una capacidad de atención a la vez; por ello no se permiten reservas traslapadas.
 4. La reserva requiere aprobación del negocio.
-5. Una reserva pendiente vence en un máximo de dos horas.
-6. La modificación de reservas queda sujeta a las reglas de negocio que se implementen posteriormente.
+5. Una reserva pendiente vence en un máximo de dos horas, o a la hora de la cita si llega antes (D5).
+6. En el MVP una reserva no se edita: solo cambia de estado según el ciclo de vida de la sección 11.
 7. Los pagos no forman parte de este modelo base mientras no sean incluidos en el alcance del MVP.
 8. Firestore no se utiliza como buscador de texto completo.
 

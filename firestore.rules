@@ -38,11 +38,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Datos de negocio.
+    // Datos de negocio. El ID del negocio es el uid de su dueño.
     // Se permite al propietario leer su propio negocio.
     match /negocios/{negocioId} {
       allow get: if request.auth != null
-        && resource.data.uidDueno == request.auth.uid;
+        && negocioId == request.auth.uid;
 
       allow list: if false;
       allow write: if false;
@@ -51,14 +51,10 @@ service cloud.firestore {
     // Servicios del propio negocio.
     match /negocios/{negocioId}/servicios/{servicioId} {
       allow get: if request.auth != null
-        && get(
-          /databases/$(database)/documents/negocios/$(negocioId)
-        ).data.uidDueno == request.auth.uid;
+        && negocioId == request.auth.uid;
 
       allow list: if request.auth != null
-        && get(
-          /databases/$(database)/documents/negocios/$(negocioId)
-        ).data.uidDueno == request.auth.uid;
+        && negocioId == request.auth.uid;
 
       allow write: if false;
     }
@@ -66,9 +62,7 @@ service cloud.firestore {
     // Horario del propio negocio.
     match /negocios/{negocioId}/horario/semana {
       allow get: if request.auth != null
-        && get(
-          /databases/$(database)/documents/negocios/$(negocioId)
-        ).data.uidDueno == request.auth.uid;
+        && negocioId == request.auth.uid;
 
       allow write: if false;
     }
@@ -76,43 +70,27 @@ service cloud.firestore {
     // Bloqueos del propio negocio.
     match /negocios/{negocioId}/bloqueos/{bloqueoId} {
       allow get: if request.auth != null
-        && get(
-          /databases/$(database)/documents/negocios/$(negocioId)
-        ).data.uidDueno == request.auth.uid;
+        && negocioId == request.auth.uid;
 
       allow list: if request.auth != null
-        && get(
-          /databases/$(database)/documents/negocios/$(negocioId)
-        ).data.uidDueno == request.auth.uid;
+        && negocioId == request.auth.uid;
 
       allow write: if false;
     }
 
-    // El cliente puede leer sus propias reservas.
+    // El cliente lee sus propias reservas y el negocio las de su negocio.
     match /reservas/{reservaId} {
       allow get: if request.auth != null
         && (
           resource.data.clienteUid == request.auth.uid
-          ||
-          (
-            resource.data.negocioId != null
-            && get(
-              /databases/$(database)/documents/negocios/$(resource.data.negocioId)
-            ).data.uidDueno == request.auth.uid
-          )
+          || resource.data.negocioId == request.auth.uid
         );
 
-      // Las consultas deben incluir condiciones compatibles con las reglas.
+      // Las consultas deben filtrar por clienteUid o negocioId del propio usuario.
       allow list: if request.auth != null
         && (
           resource.data.clienteUid == request.auth.uid
-          ||
-          (
-            resource.data.negocioId != null
-            && get(
-              /databases/$(database)/documents/negocios/$(resource.data.negocioId)
-            ).data.uidDueno == request.auth.uid
-          )
+          || resource.data.negocioId == request.auth.uid
         );
 
       allow write: if false;
