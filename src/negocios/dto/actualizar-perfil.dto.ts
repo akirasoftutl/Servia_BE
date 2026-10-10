@@ -1,69 +1,28 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsEmail,
-  IsOptional,
-  IsString,
-  Matches,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsString, IsOptional, IsEmail, IsNotEmpty } from 'class-validator';
 
 export class ActualizarPerfilDto {
-  @ApiPropertyOptional({
-    description: 'Nombre comercial del negocio',
-    example: 'Barbería El Bigote',
-  })
-  @IsOptional()
   @IsString()
-  @MinLength(2, { message: 'El nombre debe tener al menos 2 caracteres.' })
-  @MaxLength(100, { message: 'El nombre no puede exceder 100 caracteres.' })
+  @IsOptional()
+  @IsNotEmpty()
   nombre?: string;
 
-  @ApiPropertyOptional({
-    description: 'Descripción de los servicios o giro del negocio',
-    example: 'Cortes clásicos, afeitado tradicional y cuidado de la barba.',
-  })
-  @IsOptional()
   @IsString()
-  @MaxLength(500, {
-    message: 'La descripción no puede exceder 500 caracteres.',
-  })
+  @IsOptional()
   descripcion?: string;
 
-  @ApiPropertyOptional({
-    description:
-      'ID de la categoría en el catálogo del sector (categorias/{id})',
-    example: 'cabello-barba',
-  })
-  @IsOptional()
   @IsString()
-  categoriaId?: string;
+  @IsOptional()
+  categoria?: string;
 
-  @ApiPropertyOptional({
-    description: 'Teléfono de contacto de 10 dígitos',
-    example: '4771234567',
-  })
-  @IsOptional()
   @IsString()
-  @Matches(/^\d{10}$/, {
-    message: 'El teléfono debe contener exactamente 10 dígitos numéricos.',
-  })
+  @IsOptional()
   telefono?: string;
 
-  @ApiPropertyOptional({
-    description: 'Correo electrónico público de contacto del negocio',
-    example: 'contacto@elbigote.mx',
-  })
+  @IsEmail()
   @IsOptional()
-  @IsEmail({}, { message: 'El correo de contacto debe ser un correo válido.' })
   correoContacto?: string;
 
-  @ApiPropertyOptional({
-    description: 'Dirección física del establecimiento',
-    example: 'Av. Las Torres 123, Col. Centro, León, Gto.',
-  })
-  @IsOptional()
   @IsString()
-  @MaxLength(200, { message: 'La dirección no puede exceder 200 caracteres.' })
+  @IsOptional()
   direccion?: string;
 }
