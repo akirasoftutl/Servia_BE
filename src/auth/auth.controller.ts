@@ -14,7 +14,9 @@ import {
 } from '@nestjs/swagger';
 import { Publico } from '../comun/auth/decoradores.js';
 import { AuthService } from './auth.service.js';
+import { RegistroClienteDto } from './dto/registro-cliente.dto.js';
 import { RegistroNegocioDto } from './dto/registro-negocio.dto.js';
+import { RespuestaRegistroClienteDto } from './dto/respuesta-registro-cliente.dto.js';
 import { RespuestaRegistroNegocioDto } from './dto/respuesta-registro-negocio.dto.js';
 
 @ApiTags('auth')
@@ -46,5 +48,31 @@ export class AuthController {
     @Body() dto: RegistroNegocioDto,
   ): Promise<RespuestaRegistroNegocioDto> {
     return this.authService.registrarNegocio(dto);
+  }
+
+  @Publico()
+  @Post('registro/cliente')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Registrar una nueva cuenta de cliente',
+    description:
+      'Crea la cuenta de usuario en Firebase Authentication con reclamo personalizado tipo: cliente y guarda su documento en Firestore usuarios/{uid} (MVP-01, RN-01, RN-02, RN-09).',
+  })
+  @ApiCreatedResponse({
+    description: 'Cuenta de cliente creada exitosamente.',
+    type: RespuestaRegistroClienteDto,
+  })
+  @ApiConflictResponse({
+    description:
+      '409: El correo electrónico ya está registrado en otra cuenta (RN-02).',
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Datos del formulario incompletos o con formato inválido.',
+  })
+  async registrarCliente(
+    @Body() dto: RegistroClienteDto,
+  ): Promise<RespuestaRegistroClienteDto> {
+    return this.authService.registrarCliente(dto);
   }
 }
