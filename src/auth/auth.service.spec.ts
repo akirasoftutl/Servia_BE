@@ -1,9 +1,12 @@
 import {
   ConflictException,
+  ForbiddenException,
   InternalServerErrorException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
+import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { AuthService, normalizarPalabrasClave } from './auth.service.js';
 import type { RegistroClienteDto } from './dto/registro-cliente.dto.js';
 import type { RegistroNegocioDto } from './dto/registro-negocio.dto.js';
@@ -179,7 +182,6 @@ describe('AuthService', () => {
       });
       expect(setMock).toHaveBeenCalled();
 
-      // Verificar que la contraseña NUNCA se guardó en Firestore
       const datosGuardados = setMock.mock.calls[0][0];
       expect(datosGuardados).not.toHaveProperty('contrasena');
       expect(datosGuardados).not.toHaveProperty('password');
@@ -245,8 +247,109 @@ describe('AuthService', () => {
         InternalServerErrorException,
       );
 
-      // Verificamos que se ejecutó el rollback
       expect(deleteUserMock).toHaveBeenCalledWith('cliente-uid-rollback');
+    });
+  });
+
+  describe('obtenerYo', () => {
+    function crearServicioConPerfil(perfil: {
+      existe: boolean;
+      datos?: Record<string, unknown>;
+    }) {
+      const getMock = vi.fn().mockResolvedValue({
+        exists: perfil.existe,
+        data: () => perfil.datos,
+      });
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({ get: getMock }),
+        }),
+      };
+      const servicio = new AuthService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+      return { servicio, getMock };
+    }
+
+    const usuarioCliente: UsuarioAutenticado = {
+      uid: 'cliente-uid',
+      correo: 'ana@correo.com',
+      tipo: 'cliente',
+    };
+
+    const usuarioNegocio: UsuarioAutenticado = {
+      uid: 'negocio-uid',
+      correo: 'negocio@correo.com',
+      tipo: 'negocio',
+    };
+
+    it('devuelve los datos del cliente autenticado', async () => {
+      const { servicio, getMock } = crearServicioConPerfil({
+        existe: true,
+        datos: {
+          tipo: 'cliente',
+          nombre: 'Ana López',
+          correo: 'ana@correo.com',
+          activo: true,
+        },
+      });
+
+      const resultado = await servicio.obtenerYo(usuarioCliente);
+
+      expect(getMock).toHaveBeenCalled();
+      expect(resultado).toEqual({
+        uid: 'cliente-uid',
+        nombre: 'Ana López',
+        correo: 'ana@correo.com',
+        tipo: 'cliente',
+      });
+      expect(resultado).not.toHaveProperty('negocioId');
+    });
+
+    it('devuelve el id del negocio cuando la cuenta es de negocio', async () => {
+      const { servicio } = crearServicioConPerfil({
+        existe: true,
+        datos: {
+          tipo: 'negocio',
+          nombre: 'Barbería Ana',
+          correo: 'negocio@correo.com',
+          activo: true,
+        },
+      });
+
+      const resultado = await servicio.obtenerYo(usuarioNegocio);
+
+      expect(resultado).toEqual({
+        uid: 'negocio-uid',
+        nombre: 'Barbería Ana',
+        correo: 'negocio@correo.com',
+        tipo: 'negocio',
+        negocioId: 'negocio-uid',
+      });
+    });
+
+    it('responde 403 si la cuenta está desactivada (RN-08)', async () => {
+      const { servicio } = crearServicioConPerfil({
+        existe: true,
+        datos: {
+          tipo: 'cliente',
+          nombre: 'Ana López',
+          correo: 'ana@correo.com',
+          activo: false,
+        },
+      });
+
+      await expect(servicio.obtenerYo(usuarioCliente)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it('responde 401 si la cuenta no tiene perfil en Firestore', async () => {
+      const { servicio } = crearServicioConPerfil({ existe: false });
+
+      await expect(servicio.obtenerYo(usuarioCliente)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
     });
   });
 });

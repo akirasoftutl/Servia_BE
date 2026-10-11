@@ -1,15 +1,22 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   Logger,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { FieldValue } from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import type {
+  TipoCuenta,
+  UsuarioAutenticado,
+} from '../comun/auth/usuario-autenticado.js';
 import type { RegistroClienteDto } from './dto/registro-cliente.dto.js';
 import type { RegistroNegocioDto } from './dto/registro-negocio.dto.js';
 import type { RespuestaRegistroClienteDto } from './dto/respuesta-registro-cliente.dto.js';
 import type { RespuestaRegistroNegocioDto } from './dto/respuesta-registro-negocio.dto.js';
+import type { RespuestaYoDto } from './dto/respuesta-yo.dto.js';
 
 export function normalizarPalabrasClave(texto?: string): string[] {
   if (!texto) return [];
@@ -29,7 +36,7 @@ export function normalizarPalabrasClave(texto?: string): string[] {
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
-  constructor(private readonly firebase: FirebaseService) {}
+  constructor(private readonly firebase: FirebaseService) { }
 
   /**
    * Registra una nueva cuenta de negocio (POST /auth/registro/negocio).
@@ -235,5 +242,44 @@ export class AuthService {
         'Ocurrió un error al registrar el cliente. Ninguna cuenta fue creada.',
       );
     }
+  }
+
+  /**
+   * Devuelve los datos del usuario autenticado (GET /auth/yo).
+   * El perfil se lee de Firestore usuarios/{uid}. Si la cuenta está
+   * desactivada (activo: false) responde 403 (RN-08).
+   */
+  async obtenerYo(usuario: UsuarioAutenticado): Promise<RespuestaYoDto> {
+    const db = this.firebase.firestore();
+    const documento = await db.collection('usuarios').doc(usuario.uid).get();
+
+    if (!documento.exists) {
+      throw new UnauthorizedException(
+        'La cuenta no tiene un perfil registrado en el sistema.',
+      );
+    }
+
+    const datos = documento.data() ?? {};
+
+    if (datos.activo === false) {
+      throw new ForbiddenException(
+        'La cuenta está desactivada y no puede usar el sistema.',
+      );
+    }
+
+    const tipo = (datos.tipo ?? usuario.tipo) as TipoCuenta;
+    const respuesta: RespuestaYoDto = {
+      uid: usuario.uid,
+      nombre: (datos.nombre as string | undefined) ?? '',
+      correo: (datos.correo as string | undefined) ?? usuario.correo ?? '',
+      tipo,
+    };
+
+    // El ID del negocio es el uid del dueño (ver docs/modelo-de-datos.md).
+    if (tipo === 'negocio') {
+      respuesta.negocioId = usuario.uid;
+    }
+
+    return respuesta;
   }
 }
