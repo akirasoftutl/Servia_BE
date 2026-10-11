@@ -1,0 +1,110 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // La API (firebase-admin) es la única escritora.
+    // Las aplicaciones cliente no pueden escribir directamente en Firestore.
+    match /{document=**} {
+      allow write: if false;
+    }
+
+    // Perfil propio del usuario.
+    match /usuarios/{uid} {
+      allow get: if request.auth != null
+        && request.auth.uid == uid;
+
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // Tokens FCM propios.
+    // La API los administra; se permite lectura del propio usuario
+    // únicamente si alguna app la necesita.
+    match /usuarios/{uid}/tokens/{tokenId} {
+      allow get: if request.auth != null
+        && request.auth.uid == uid;
+
+      allow list: if request.auth != null
+        && request.auth.uid == uid;
+
+      allow write: if false;
+    }
+
+    // Los catálogos públicos son consumidos por la API.
+    // No se habilita lectura directa desde las aplicaciones.
+    match /categorias/{categoriaId} {
+      allow read: if false;
+      allow write: if false;
+    }
+
+    // Datos de negocio. El ID del negocio es el uid de su dueño.
+    // Se permite al propietario leer su propio negocio.
+    match /negocios/{negocioId} {
+      allow get: if request.auth != null
+        && negocioId == request.auth.uid;
+
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // Servicios del propio negocio.
+    match /negocios/{negocioId}/servicios/{servicioId} {
+      allow get: if request.auth != null
+        && negocioId == request.auth.uid;
+
+      allow list: if request.auth != null
+        && negocioId == request.auth.uid;
+
+      allow write: if false;
+    }
+
+    // Horario del propio negocio.
+    match /negocios/{negocioId}/horario/semana {
+      allow get: if request.auth != null
+        && negocioId == request.auth.uid;
+
+      allow write: if false;
+    }
+
+    // Bloqueos del propio negocio.
+    match /negocios/{negocioId}/bloqueos/{bloqueoId} {
+      allow get: if request.auth != null
+        && negocioId == request.auth.uid;
+
+      allow list: if request.auth != null
+        && negocioId == request.auth.uid;
+
+      allow write: if false;
+    }
+
+    // El cliente lee sus propias reservas y el negocio las de su negocio.
+    match /reservas/{reservaId} {
+      allow get: if request.auth != null
+        && (
+          resource.data.clienteUid == request.auth.uid
+          || resource.data.negocioId == request.auth.uid
+        );
+
+      // Las consultas deben filtrar por clienteUid o negocioId del propio usuario.
+      allow list: if request.auth != null
+        && (
+          resource.data.clienteUid == request.auth.uid
+          || resource.data.negocioId == request.auth.uid
+        );
+
+      allow write: if false;
+    }
+
+    // Cada usuario solo puede leer sus propias notificaciones.
+    match /notificaciones/{notificacionId} {
+      allow get: if request.auth != null
+        && resource.data.uid == request.auth.uid;
+
+      allow list: if request.auth != null
+        && resource.data.uid == request.auth.uid;
+
+      allow write: if false;
+    }
+  }
+}
