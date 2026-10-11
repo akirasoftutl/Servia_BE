@@ -4,10 +4,138 @@ import {
 } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
-import { AuthService } from './auth.service.js';
+import { AuthService, normalizarPalabrasClave } from './auth.service.js';
 import type { RegistroClienteDto } from './dto/registro-cliente.dto.js';
+import type { RegistroNegocioDto } from './dto/registro-negocio.dto.js';
 
 describe('AuthService', () => {
+  describe('normalizarPalabrasClave', () => {
+    it('normaliza texto a minúsculas, quita acentos y signos', () => {
+      expect(normalizarPalabrasClave('Peluquería & Barbería El Sol')).toEqual([
+        'peluqueria',
+        'barberia',
+        'el',
+        'sol',
+      ]);
+    });
+  });
+
+  describe('registrarNegocio', () => {
+    const dtoValido: RegistroNegocioDto = {
+      nombreNegocio: 'Barbería Clásica',
+      correo: 'contacto@barberiaclasica.com',
+      telefono: '4771234567',
+      contrasena: 'Password123!',
+    };
+
+    it('registra exitosamente un negocio con custom claim negocio y perfilCompleto en false (MVP-02)', async () => {
+      const createUserMock = vi.fn().mockResolvedValue({ uid: 'negocio-uid-123' });
+      const setCustomUserClaimsMock = vi.fn().mockResolvedValue(undefined);
+      const deleteUserMock = vi.fn().mockResolvedValue(undefined);
+
+      const batchSetMock = vi.fn();
+      const batchCommitMock = vi.fn().mockResolvedValue(undefined);
+
+      const fakeBatch = {
+        set: batchSetMock,
+        commit: batchCommitMock,
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({}),
+        }),
+        batch: vi.fn().mockReturnValue(fakeBatch),
+      };
+
+      const servicio = new AuthService({
+        auth: () => ({
+          createUser: createUserMock,
+          setCustomUserClaims: setCustomUserClaimsMock,
+          deleteUser: deleteUserMock,
+        }),
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.registrarNegocio(dtoValido);
+
+      expect(createUserMock).toHaveBeenCalledWith({
+        email: 'contacto@barberiaclasica.com',
+        password: 'Password123!',
+        displayName: 'Barbería Clásica',
+      });
+      expect(setCustomUserClaimsMock).toHaveBeenCalledWith('negocio-uid-123', {
+        tipo: 'negocio',
+      });
+      expect(batchCommitMock).toHaveBeenCalled();
+      expect(deleteUserMock).not.toHaveBeenCalled();
+
+      expect(resultado).toEqual({
+        id: 'negocio-uid-123',
+        nombreNegocio: 'Barbería Clásica',
+        correo: 'contacto@barberiaclasica.com',
+        telefono: '4771234567',
+        tipo: 'negocio',
+        perfilCompleto: false,
+      });
+    });
+
+    it('responde 409 ConflictException si el correo ya existe en cualquier cuenta (RN-02)', async () => {
+      const emailAlreadyInUseError = new Error('Email already exists') as any;
+      emailAlreadyInUseError.code = 'auth/email-already-exists';
+
+      const createUserMock = vi.fn().mockRejectedValue(emailAlreadyInUseError);
+      const deleteUserMock = vi.fn();
+
+      const servicio = new AuthService({
+        auth: () => ({
+          createUser: createUserMock,
+          deleteUser: deleteUserMock,
+        }),
+        firestore: vi.fn(),
+      } as unknown as FirebaseService);
+
+      await expect(servicio.registrarNegocio(dtoValido)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(deleteUserMock).not.toHaveBeenCalled();
+    });
+
+    it('ejecuta rollback eliminando el usuario de Firebase Auth si la persistencia en Firestore falla', async () => {
+      const createUserMock = vi.fn().mockResolvedValue({ uid: 'negocio-uid-rollback' });
+      const setCustomUserClaimsMock = vi.fn().mockResolvedValue(undefined);
+      const deleteUserMock = vi.fn().mockResolvedValue(undefined);
+
+      const fakeBatch = {
+        set: vi.fn(),
+        commit: vi.fn().mockRejectedValue(new Error('Firestore error inesperado')),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({}),
+        }),
+        batch: vi.fn().mockReturnValue(fakeBatch),
+      };
+
+      const servicio = new AuthService({
+        auth: () => ({
+          createUser: createUserMock,
+          setCustomUserClaims: setCustomUserClaimsMock,
+          deleteUser: deleteUserMock,
+        }),
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(servicio.registrarNegocio(dtoValido)).rejects.toThrow(
+        InternalServerErrorException,
+      );
+
+      // Verificamos que se ejecutó el rollback
+      expect(deleteUserMock).toHaveBeenCalledWith('negocio-uid-rollback');
+    });
+  });
+
   describe('registrarCliente', () => {
     const dtoClienteValido: RegistroClienteDto = {
       nombre: 'Juan Pérez',
