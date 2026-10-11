@@ -13,14 +13,143 @@ import type {
   UsuarioAutenticado,
 } from '../comun/auth/usuario-autenticado.js';
 import type { RegistroClienteDto } from './dto/registro-cliente.dto.js';
+import type { RegistroNegocioDto } from './dto/registro-negocio.dto.js';
 import type { RespuestaRegistroClienteDto } from './dto/respuesta-registro-cliente.dto.js';
+import type { RespuestaRegistroNegocioDto } from './dto/respuesta-registro-negocio.dto.js';
 import type { RespuestaYoDto } from './dto/respuesta-yo.dto.js';
+
+export function normalizarPalabrasClave(texto?: string): string[] {
+  if (!texto) return [];
+  const limpio = texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ');
+  const palabras = limpio
+    .split(/\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  return Array.from(new Set(palabras));
+}
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
   constructor(private readonly firebase: FirebaseService) { }
+
+  /**
+   * Registra una nueva cuenta de negocio (POST /auth/registro/negocio).
+   * Cumple con RN-02 (unicidad de correo), RN-05 (cuenta requerida),
+   * RN-09 (tipo de cuenta) y RN-10 (perfilCompleto: false al inicio).
+   */
+  async registrarNegocio(
+    dto: RegistroNegocioDto,
+  ): Promise<RespuestaRegistroNegocioDto> {
+    const auth = this.firebase.auth();
+    const db = this.firebase.firestore();
+
+    const correoNormalizado = dto.correo.trim().toLowerCase();
+    const nombreNormalizado = dto.nombreNegocio.trim();
+    const telefonoNormalizado = dto.telefono.trim();
+
+    // 1. Crear el usuario en Firebase Authentication
+    let userRecord;
+    try {
+      userRecord = await auth.createUser({
+        email: correoNormalizado,
+        password: dto.contrasena,
+        displayName: nombreNormalizado,
+      });
+    } catch (error: any) {
+      if (
+        error?.code === 'auth/email-already-exists' ||
+        error?.code === 'auth/email-already-in-use'
+      ) {
+        throw new ConflictException(
+          'El correo ya está registrado en otra cuenta.',
+        );
+      }
+      this.logger.error('Error al crear usuario en Firebase Auth:', error);
+      throw new InternalServerErrorException(
+        'No se pudo registrar la cuenta en el sistema de autenticación.',
+      );
+    }
+
+    const uid = userRecord.uid;
+
+    try {
+      // 2. Asignar custom claim tipo: 'negocio' (RN-09)
+      await auth.setCustomUserClaims(uid, { tipo: 'negocio' });
+
+      // 3. Preparar documentos para persistencia atómica en Firestore
+      const palabrasClave = normalizarPalabrasClave(nombreNormalizado);
+
+      const datosUsuario = {
+        tipo: 'negocio',
+        nombre: nombreNormalizado,
+        correo: correoNormalizado,
+        telefono: telefonoNormalizado,
+        activo: true,
+        creadoEn: FieldValue.serverTimestamp(),
+        actualizadoEn: FieldValue.serverTimestamp(),
+      };
+
+      const datosNegocio = {
+        uidDueno: uid,
+        nombre: nombreNormalizado,
+        telefono: telefonoNormalizado,
+        correoContacto: correoNormalizado,
+        zonaHoraria: 'America/Mexico_City',
+        activo: true,
+        perfilCompleto: false,
+        visible: false,
+        aceptaReservas: true,
+        tieneHorario: false,
+        serviciosActivos: 0,
+        palabrasClave,
+        creadoEn: FieldValue.serverTimestamp(),
+        actualizadoEn: FieldValue.serverTimestamp(),
+      };
+
+      const batch = db.batch();
+      batch.set(db.collection('usuarios').doc(uid), datosUsuario);
+      batch.set(db.collection('negocios').doc(uid), datosNegocio);
+
+      await batch.commit();
+
+      this.logger.log(`Negocio registrado exitosamente con UID: ${uid}`);
+
+      return {
+        id: uid,
+        nombreNegocio: nombreNormalizado,
+        correo: correoNormalizado,
+        telefono: telefonoNormalizado,
+        tipo: 'negocio',
+        perfilCompleto: false,
+      };
+    } catch (error) {
+      // 4. Mecanismo de compensación / Rollback si algo falla
+      this.logger.error(
+        `Error durante el registro del negocio ${uid}. Ejecutando rollback...`,
+        error,
+      );
+
+      try {
+        await auth.deleteUser(uid);
+        this.logger.log(`Rollback completado: usuario ${uid} eliminado de Firebase Auth.`);
+      } catch (rollbackError) {
+        this.logger.error(
+          `Fallo crítico durante el rollback de ${uid} en Firebase Auth:`,
+          rollbackError,
+        );
+      }
+
+      throw new InternalServerErrorException(
+        'Ocurrió un error al registrar el negocio. Ninguna cuenta fue creada.',
+      );
+    }
+  }
 
   /**
    * Registra una nueva cuenta de cliente (POST /auth/registro/cliente).
@@ -47,7 +176,10 @@ export class AuthService {
         displayName: nombreNormalizado,
       });
     } catch (error: any) {
-      if (error?.code === 'auth/email-already-in-use') {
+      if (
+        error?.code === 'auth/email-already-exists' ||
+        error?.code === 'auth/email-already-in-use'
+      ) {
         throw new ConflictException(
           'El correo ya está registrado en otra cuenta.',
         );
