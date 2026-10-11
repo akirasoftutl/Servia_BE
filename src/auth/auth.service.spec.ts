@@ -80,8 +80,8 @@ describe('AuthService', () => {
     });
 
     it('responde 409 ConflictException si el correo ya existe en cualquier cuenta (RN-02)', async () => {
-      const emailAlreadyInUseError = new Error('Email already in use') as any;
-      emailAlreadyInUseError.code = 'auth/email-already-in-use';
+      const emailAlreadyInUseError = new Error('Email already exists') as any;
+      emailAlreadyInUseError.code = 'auth/email-already-exists';
 
       const createUserMock = vi.fn().mockRejectedValue(emailAlreadyInUseError);
       const deleteUserMock = vi.fn();

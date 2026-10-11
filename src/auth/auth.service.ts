@@ -53,7 +53,10 @@ export class AuthService {
         displayName: nombreNormalizado,
       });
     } catch (error: any) {
-      if (error?.code === 'auth/email-already-in-use') {
+      if (
+        error?.code === 'auth/email-already-exists' ||
+        error?.code === 'auth/email-already-in-use'
+      ) {
         throw new ConflictException(
           'El correo ya está registrado en otra cuenta.',
         );
