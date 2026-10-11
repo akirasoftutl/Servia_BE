@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthModule } from './auth/auth.module.js';
 import { FirebaseAuthGuard } from './comun/auth/firebase-auth.guard.js';
+import { TipoCuentaGuard } from './comun/auth/tipo-cuenta.guard.js';
 import { ComunModule } from './comun/comun.module.js';
 import configuracion from './configuracion.js';
 import { NegociosModule } from './negocios/negocios.module.js';
@@ -19,6 +20,10 @@ import { UsuariosModule } from './usuarios/usuarios.module.js';
     NegociosModule,
   ],
   // Todas las rutas piden un token de Firebase, salvo las marcadas con @Publico().
-  providers: [{ provide: APP_GUARD, useClass: FirebaseAuthGuard }],
+  // El guard de tipo corre después del de Firebase para ver el usuario ya validado.
+  providers: [
+    { provide: APP_GUARD, useClass: FirebaseAuthGuard },
+    { provide: APP_GUARD, useClass: TipoCuentaGuard },
+  ],
 })
 export class AppModule {}

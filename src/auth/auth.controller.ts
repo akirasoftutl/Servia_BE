@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Post,
@@ -9,13 +10,18 @@ import {
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { Publico } from '../comun/auth/decoradores.js';
+import { Publico, UsuarioActual } from '../comun/auth/decoradores.js';
+import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { AuthService } from './auth.service.js';
 import { RegistroClienteDto } from './dto/registro-cliente.dto.js';
 import { RespuestaRegistroClienteDto } from './dto/respuesta-registro-cliente.dto.js';
+import { RespuestaYoDto } from './dto/respuesta-yo.dto.js';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -46,5 +52,27 @@ export class AuthController {
     @Body() dto: RegistroClienteDto,
   ): Promise<RespuestaRegistroClienteDto> {
     return this.authService.registrarCliente(dto);
+  }
+
+  @Get('yo')
+  @ApiOperation({
+    summary: 'Obtener los datos del usuario autenticado',
+    description:
+      'Devuelve uid, nombre, correo y tipo de la cuenta del token. Si la cuenta es de negocio, incluye el id de su negocio. La cuenta desactivada responde 403 (RN-08).',
+  })
+  @ApiOkResponse({
+    description: 'Datos del usuario autenticado.',
+    type: RespuestaYoDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta el token, o no es válido o ya venció.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta está desactivada (RN-08).',
+  })
+  async obtenerYo(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<RespuestaYoDto> {
+    return this.authService.obtenerYo(usuario);
   }
 }
