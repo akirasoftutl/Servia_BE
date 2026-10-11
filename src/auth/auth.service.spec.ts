@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
-<<<<<<< HEAD
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { AuthService, normalizarPalabrasClave } from './auth.service.js';
 import type { RegistroClienteDto } from './dto/registro-cliente.dto.js';
@@ -251,7 +250,6 @@ describe('AuthService', () => {
       expect(deleteUserMock).toHaveBeenCalledWith('cliente-uid-rollback');
     });
   });
-<<<<<<< HEAD
 
   describe('obtenerYo', () => {
     function crearServicioConPerfil(perfil: {
@@ -355,6 +353,3 @@ describe('AuthService', () => {
     });
   });
 });
-=======
-});
->>>>>>> origin/dev
