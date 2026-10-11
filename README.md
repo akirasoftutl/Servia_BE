@@ -46,6 +46,16 @@ npm run start:dev         # http://localhost:3000, se recarga al guardar
 | `npm run lint` | Revisar el código (oxlint) |
 | `npm run format` | Dar formato (Prettier) |
 
+## Integración continua
+
+El workflow de GitHub Actions revisa el código con oxlint, ejecuta las pruebas y compila la API en cada pull request hacia `dev` y `main`, y en cada push a esas ramas. Las pruebas no necesitan credenciales de Firebase. Un PR con un error de lint, una prueba fallida o un build roto queda en rojo.
+
+Para correr las mismas revisiones en local:
+
+```bash
+npm ci && npm run lint && npm test && npm run build
+```
+
 ## Estructura
 
 ```
