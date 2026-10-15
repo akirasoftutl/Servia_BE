@@ -12,7 +12,7 @@ export class ActualizarPerfilDto {
 
   @IsString()
   @IsOptional()
-  categoria?: string;
+  categoriaId?: string;
 
   @IsString()
   @IsOptional()

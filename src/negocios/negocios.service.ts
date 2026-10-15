@@ -106,9 +106,6 @@ export class NegociosService {
     return usuario.uid;
   }
 
-  /**
-   * Consulta el perfil del negocio de la cuenta autenticada (GET /negocios/mio).
-   */
   async obtenerPerfilMio(
     usuario?: UsuarioAutenticado,
   ): Promise<RespuestaPerfilDto> {

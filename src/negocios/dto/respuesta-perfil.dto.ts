@@ -1,11 +1,20 @@
 export class RespuestaPerfilDto {
-  id: string;
-  nombre?: string;
+  uidDueno!: string;
+  nombre!: string;
   descripcion?: string;
-  categoria?: string;
-  telefono?: string;
+  categoriaId?: string;
+  telefono!: string;
   correoContacto?: string;
   direccion?: string;
-  perfilCompleto: boolean;
-  camposFaltantes: string[];
+  zonaHoraria!: string;
+  activo!: boolean;
+  perfilCompleto!: boolean;
+  camposFaltantes!: string[];
+  visible!: boolean;
+  aceptaReservas!: boolean;
+  tieneHorario!: boolean;
+  serviciosActivos!: number;
+  palabrasClave!: string[];
+  creadoEn?: string;
+  actualizadoEn?: string;
 }
