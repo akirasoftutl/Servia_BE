@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Put } from '@nestjs/common';
+import { Body, Controller, Get, Put, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -7,10 +7,12 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { UsuarioActual } from '../comun/auth/decoradores.js';
+import { SoloNegocio, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
+import { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
+import { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
 import { NegociosService } from './negocios.service.js';
 
 @ApiTags('negocios')
@@ -62,5 +64,30 @@ export class NegociosController {
     @Body() dto: ActualizarPerfilDto,
   ): Promise<RespuestaPerfilDto> {
     return this.negociosService.actualizarPerfilMio(usuario, dto);
+  }
+
+  @Get('mio/servicios')
+  @SoloNegocio()
+  @ApiOperation({
+    summary: 'Listar los servicios del negocio propio',
+    description:
+      'Devuelve la lista de servicios del negocio de la cuenta actual ordenados por nombre alfabéticamente (RN-06, RN-07). Permite filtrar por estado (activos o inactivos).',
+  })
+  @ApiOkResponse({
+    description: 'Lista de servicios obtenida exitosamente.',
+    type: [RespuestaServicioDto],
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Filtro de estado inválido (solo se permite "activos" o "inactivos").',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async listarMisServicios(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Query() filtro: FiltroServiciosDto,
+  ): Promise<RespuestaServicioDto[]> {
+    return this.negociosService.listarMisServicios(usuario, filtro);
   }
 }

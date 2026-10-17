@@ -9,7 +9,9 @@ import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import type { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
 import type { CategoriaDto } from './dto/categoria.dto.js';
+import type { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import type { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
+import type { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
 
 export const CAMPOS_PERFIL_COMPLETO = [
   'nombre',
@@ -250,6 +252,60 @@ export class NegociosService {
   }
 
   /**
+   * Consulta los servicios del negocio propio (GET /negocios/mio/servicios).
+   * Devuelve los servicios de negocios/{uid}/servicios ordenados por nombre alfabéticamente.
+   * Permite filtrar opcionalmente por estado: 'activos' o 'inactivos'.
+   * Si no hay servicios, responde 200 con una lista vacía.
+   * Solo para cuentas de negocio (RN-06, RN-07).
+   */
+  async listarMisServicios(
+    usuario: UsuarioAutenticado | undefined,
+    filtro?: FiltroServiciosDto,
+  ): Promise<RespuestaServicioDto[]> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    let consulta: FirebaseFirestore.Query = db
+      .collection('negocios')
+      .doc(uid)
+      .collection('servicios');
+
+    if (filtro?.estado === 'activos') {
+      consulta = consulta.where('activo', '==', true);
+    } else if (filtro?.estado === 'inactivos') {
+      consulta = consulta.where('activo', '==', false);
+    }
+
+    const snapshot = await consulta.get();
+
+    if (snapshot.empty) {
+      return [];
+    }
+
+    const servicios: RespuestaServicioDto[] = snapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        nombre: data.nombre ?? '',
+        descripcion: data.descripcion ?? '',
+        precio: Number(data.precio ?? 0),
+        duracionMin: Number(data.duracionMin ?? 0),
+        activo: Boolean(data.activo ?? true),
+        tuvoReservas: Boolean(data.tuvoReservas ?? false),
+        creadoEn: this.formatearFechaIso(data.creadoEn),
+        actualizadoEn: this.formatearFechaIso(data.actualizadoEn),
+      };
+    });
+
+    // Ordenar alfabéticamente por nombre
+    servicios.sort((a, b) =>
+      a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' }),
+    );
+
+    return servicios;
+  }
+
+  /**
    * Retorna el catálogo ordenado de categorías activas (GET /categorias).
    */
   async listarCategorias(): Promise<CategoriaDto[]> {
@@ -305,6 +361,14 @@ export class NegociosService {
     this.logger.log('Catálogo de categorías iniciales sembrado en Firestore.');
   }
 
+  private formatearFechaIso(ts: any): string | undefined {
+    if (!ts) return undefined;
+    if (ts instanceof Timestamp) return ts.toDate().toISOString();
+    if (typeof ts?.toDate === 'function') return ts.toDate().toISOString();
+    if (typeof ts === 'string') return ts;
+    return undefined;
+  }
+
   private formatearRespuestaPerfil(
     uid: string,
     datos: Record<string, any>,
@@ -312,14 +376,6 @@ export class NegociosService {
     camposFaltantes: string[],
     creadoEnTimestamp?: any,
   ): RespuestaPerfilDto {
-    const formatTimestamp = (ts: any): string | undefined => {
-      if (!ts) return undefined;
-      if (ts instanceof Timestamp) return ts.toDate().toISOString();
-      if (typeof ts?.toDate === 'function') return ts.toDate().toISOString();
-      if (typeof ts === 'string') return ts;
-      return undefined;
-    };
-
     return {
       uidDueno: uid,
       nombre: datos.nombre ?? '',
@@ -339,8 +395,8 @@ export class NegociosService {
       palabrasClave: Array.isArray(datos.palabrasClave)
         ? datos.palabrasClave
         : [],
-      creadoEn: formatTimestamp(creadoEnTimestamp ?? datos.creadoEn),
-      actualizadoEn: formatTimestamp(datos.actualizadoEn),
+      creadoEn: this.formatearFechaIso(creadoEnTimestamp ?? datos.creadoEn),
+      actualizadoEn: this.formatearFechaIso(datos.actualizadoEn),
     };
   }
 }

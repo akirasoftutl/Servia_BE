@@ -300,4 +300,251 @@ describe('NegociosService', () => {
       expect(resultado[1].orden).toBe(3);
     });
   });
+
+  describe('listarMisServicios (MVP-08)', () => {
+    const usuarioNegocio: UsuarioAutenticado = {
+      uid: 'negocio-123',
+      tipo: 'negocio',
+    };
+
+    it('responde 200 con lista vacía si el negocio no tiene servicios', async () => {
+      const fakeServiciosCol = {
+        where: vi.fn(),
+        get: vi.fn().mockResolvedValue({
+          empty: true,
+          docs: [],
+        }),
+      };
+
+      const fakeDoc = {
+        collection: vi.fn().mockReturnValue(fakeServiciosCol),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue(fakeDoc),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.listarMisServicios(usuarioNegocio);
+
+      expect(resultado).toEqual([]);
+      expect(fakeFirestore.collection).toHaveBeenCalledWith('negocios');
+    });
+
+    it('devuelve todos los servicios ordenados alfabéticamente por nombre sin filtro', async () => {
+      const mockDocs = [
+        {
+          id: 'srv-2',
+          data: () => ({
+            nombre: 'Tinte y Mechas',
+            descripcion: 'Colorimetría completa',
+            precio: 350,
+            duracionMin: 90,
+            activo: false,
+            tuvoReservas: true,
+          }),
+        },
+        {
+          id: 'srv-1',
+          data: () => ({
+            nombre: 'Corte de Cabello Clásico',
+            descripcion: 'Corte con tijera o máquina',
+            precio: 150,
+            duracionMin: 45,
+            activo: true,
+            tuvoReservas: false,
+          }),
+        },
+        {
+          id: 'srv-3',
+          data: () => ({
+            nombre: 'Barba y Perfilado',
+            descripcion: 'Arreglo de barba con toalla caliente',
+            precio: 100,
+            duracionMin: 30,
+            activo: true,
+            tuvoReservas: true,
+          }),
+        },
+      ];
+
+      const fakeServiciosCol = {
+        where: vi.fn(),
+        get: vi.fn().mockResolvedValue({
+          empty: false,
+          docs: mockDocs,
+        }),
+      };
+
+      const fakeDoc = {
+        collection: vi.fn((col: string) => {
+          if (col === 'servicios') return fakeServiciosCol;
+          return {};
+        }),
+      };
+
+      const fakeNegociosCol = {
+        doc: vi.fn((docId: string) => {
+          expect(docId).toBe('negocio-123'); // RN-06: solo el negocio del token
+          return fakeDoc;
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue(fakeNegociosCol),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.listarMisServicios(usuarioNegocio);
+
+      expect(resultado).toHaveLength(3);
+      // Orden alfabético: "Barba y Perfilado", "Corte de Cabello Clásico", "Tinte y Mechas"
+      expect(resultado[0].nombre).toBe('Barba y Perfilado');
+      expect(resultado[0].id).toBe('srv-3');
+      expect(resultado[1].nombre).toBe('Corte de Cabello Clásico');
+      expect(resultado[1].id).toBe('srv-1');
+      expect(resultado[2].nombre).toBe('Tinte y Mechas');
+      expect(resultado[2].id).toBe('srv-2');
+
+      // Verifica los campos de cada servicio
+      expect(resultado[1]).toMatchObject({
+        id: 'srv-1',
+        nombre: 'Corte de Cabello Clásico',
+        descripcion: 'Corte con tijera o máquina',
+        precio: 150,
+        duracionMin: 45,
+        activo: true,
+        tuvoReservas: false,
+      });
+    });
+
+    it('filtra solo los servicios activos con estado=activos', async () => {
+      const mockDocsActivos = [
+        {
+          id: 'srv-1',
+          data: () => ({
+            nombre: 'Corte',
+            precio: 150,
+            duracionMin: 45,
+            activo: true,
+          }),
+        },
+      ];
+
+      const fakeQuery = {
+        get: vi.fn().mockResolvedValue({
+          empty: false,
+          docs: mockDocsActivos,
+        }),
+      };
+
+      const fakeServiciosCol = {
+        where: vi.fn((campo: string, op: string, valor: any) => {
+          expect(campo).toBe('activo');
+          expect(op).toBe('==');
+          expect(valor).toBe(true);
+          return fakeQuery;
+        }),
+      };
+
+      const fakeDoc = {
+        collection: vi.fn().mockReturnValue(fakeServiciosCol),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue(fakeDoc),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.listarMisServicios(usuarioNegocio, {
+        estado: 'activos',
+      });
+
+      expect(fakeServiciosCol.where).toHaveBeenCalledWith('activo', '==', true);
+      expect(resultado).toHaveLength(1);
+      expect(resultado[0].id).toBe('srv-1');
+      expect(resultado[0].activo).toBe(true);
+    });
+
+    it('filtra solo los servicios inactivos con estado=inactivos', async () => {
+      const mockDocsInactivos = [
+        {
+          id: 'srv-2',
+          data: () => ({
+            nombre: 'Tinte',
+            precio: 350,
+            duracionMin: 90,
+            activo: false,
+          }),
+        },
+      ];
+
+      const fakeQuery = {
+        get: vi.fn().mockResolvedValue({
+          empty: false,
+          docs: mockDocsInactivos,
+        }),
+      };
+
+      const fakeServiciosCol = {
+        where: vi.fn((campo: string, op: string, valor: any) => {
+          expect(campo).toBe('activo');
+          expect(op).toBe('==');
+          expect(valor).toBe(false);
+          return fakeQuery;
+        }),
+      };
+
+      const fakeDoc = {
+        collection: vi.fn().mockReturnValue(fakeServiciosCol),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue(fakeDoc),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.listarMisServicios(usuarioNegocio, {
+        estado: 'inactivos',
+      });
+
+      expect(fakeServiciosCol.where).toHaveBeenCalledWith('activo', '==', false);
+      expect(resultado).toHaveLength(1);
+      expect(resultado[0].id).toBe('srv-2');
+      expect(resultado[0].activo).toBe(false);
+    });
+
+    it('rechaza con 403 Forbidden si un cliente intenta consultar servicios de un negocio (RN-07)', async () => {
+      const servicio = new NegociosService({
+        firestore: vi.fn(),
+      } as unknown as FirebaseService);
+
+      const usuarioCliente: UsuarioAutenticado = {
+        uid: 'cliente-456',
+        tipo: 'cliente',
+      };
+
+      await expect(
+        servicio.listarMisServicios(usuarioCliente),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
 });
