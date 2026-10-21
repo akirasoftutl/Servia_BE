@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -22,7 +23,9 @@ import { SoloNegocio, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
 import { CrearServicioDto } from './dto/crear-servicio.dto.js';
+import { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
+import { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
 import { NegociosService } from './negocios.service.js';
 
@@ -91,7 +94,7 @@ export class NegociosController {
   })
   @ApiCreatedResponse({
     description: 'Servicio creado exitosamente.',
-    type: RespuestaServicioDto,
+    type: RespuestaServicioCreadoDto,
   })
   @ApiBadRequestResponse({
     description:
@@ -111,7 +114,34 @@ export class NegociosController {
   async crearServicio(
     @UsuarioActual() usuario: UsuarioAutenticado | undefined,
     @Body() dto: CrearServicioDto,
-  ): Promise<RespuestaServicioDto> {
+  ): Promise<RespuestaServicioCreadoDto> {
     return this.negociosService.crearServicio(usuario, dto);
+  }
+
+  @Get('mio/servicios')
+  @ApiOperation({
+    summary: 'Listar los servicios del negocio propio',
+    description:
+      'Devuelve la lista de servicios del negocio de la cuenta actual ordenados por nombre alfabéticamente (RN-06, RN-07). Permite filtrar por estado (activos o inactivos).',
+  })
+  @ApiOkResponse({
+    description: 'Lista de servicios obtenida exitosamente.',
+    type: [RespuestaServicioDto],
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Filtro de estado inválido (solo se permite "activos" o "inactivos").',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async listarMisServicios(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Query() filtro: FiltroServiciosDto,
+  ): Promise<RespuestaServicioDto[]> {
+    return this.negociosService.listarMisServicios(usuario, filtro);
   }
 }

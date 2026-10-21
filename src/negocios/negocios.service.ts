@@ -11,7 +11,9 @@ import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import type { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
 import type { CategoriaDto } from './dto/categoria.dto.js';
 import type { CrearServicioDto } from './dto/crear-servicio.dto.js';
+import type { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import type { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
+import type { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import type { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
 
 export const CAMPOS_PERFIL_COMPLETO = [
@@ -324,7 +326,7 @@ export class NegociosService {
   async crearServicio(
     usuario: UsuarioAutenticado | undefined,
     dto: CrearServicioDto,
-  ): Promise<RespuestaServicioDto> {
+  ): Promise<RespuestaServicioCreadoDto> {
     const uid = this.validarEsCuentaNegocio(usuario);
     const db = this.firebase.firestore();
 
@@ -423,6 +425,57 @@ export class NegociosService {
         actualizadoEn: ahora.toISOString(),
       };
     });
+  }
+
+  /**
+   * Consulta los servicios del negocio propio (GET /negocios/mio/servicios).
+   * Devuelve los servicios de negocios/{uid}/servicios ordenados por nombre alfabéticamente.
+   * Permite filtrar opcionalmente por estado: 'activos' o 'inactivos'.
+   * Si no hay servicios, responde 200 con una lista vacía.
+   * Solo para cuentas de negocio (RN-06, RN-07).
+   */
+  async listarMisServicios(
+    usuario: UsuarioAutenticado | undefined,
+    filtro?: FiltroServiciosDto,
+  ): Promise<RespuestaServicioDto[]> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    let consulta: FirebaseFirestore.Query = db
+      .collection('negocios')
+      .doc(uid)
+      .collection('servicios');
+
+    if (filtro?.estado === 'activos') {
+      consulta = consulta.where('activo', '==', true);
+    } else if (filtro?.estado === 'inactivos') {
+      consulta = consulta.where('activo', '==', false);
+    }
+
+    const snapshot = await consulta.get();
+
+    if (snapshot.empty) {
+      return [];
+    }
+
+    const servicios: RespuestaServicioDto[] = snapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        nombre: data.nombre ?? '',
+        descripcion: data.descripcion ?? '',
+        precio: Number(data.precio ?? 0),
+        duracionMin: Number(data.duracionMin ?? 0),
+        activo: Boolean(data.activo ?? true),
+      };
+    });
+
+    // Ordenar alfabéticamente por nombre
+    servicios.sort((a, b) =>
+      a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' }),
+    );
+
+    return servicios;
   }
 
   /**
