@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -9,7 +10,9 @@ import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import type { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
 import type { CategoriaDto } from './dto/categoria.dto.js';
+import type { CrearServicioDto } from './dto/crear-servicio.dto.js';
 import type { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
+import type { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
 
 export const CAMPOS_PERFIL_COMPLETO = [
   'nombre',
@@ -88,6 +91,40 @@ export function evaluarPerfilCompleto(datos: Record<string, any>): {
   };
 }
 
+/**
+ * Función común para sincronizar los metadatos de búsqueda y visibilidad del negocio:
+ * serviciosActivos, visible y palabrasClave.
+ * Usada al crear un servicio (MVP-07), al editar/desactivar servicios (MVP-09)
+ * y al editar el perfil del negocio (MVP-06).
+ */
+export function recalcularMetadatosNegocio(params: {
+  nombreNegocio: string;
+  perfilCompleto: boolean;
+  activo?: boolean;
+  nombresServiciosActivos: string[];
+}): {
+  serviciosActivos: number;
+  visible: boolean;
+  palabrasClave: string[];
+} {
+  const activo = params.activo ?? true;
+  const serviciosActivos = params.nombresServiciosActivos.length;
+  const visible = Boolean(
+    activo && params.perfilCompleto && serviciosActivos > 0,
+  );
+  const textoCombinado = [
+    params.nombreNegocio,
+    ...params.nombresServiciosActivos,
+  ].join(' ');
+  const palabrasClave = normalizarPalabrasClave(textoCombinado);
+
+  return {
+    serviciosActivos,
+    visible,
+    palabrasClave,
+  };
+}
+
 @Injectable()
 export class NegociosService {
   private readonly logger = new Logger(NegociosService.name);
@@ -106,6 +143,23 @@ export class NegociosService {
     return usuario.uid;
   }
 
+  /**
+   * Valida que el negocio esté activo para poder registrar nuevos servicios.
+   * Un negocio desactivado (`activo: false`) no puede publicar servicios.
+   * Si el documento no tiene el campo `activo` (documentos anteriores a RN-08)
+   * se considera activo.
+   */
+  private validarNegocioActivo(datosNegocio: Record<string, any>): void {
+    if (datosNegocio.activo === false) {
+      throw new ForbiddenException(
+        'El negocio está desactivado y no puede registrar nuevos servicios. Reactívalo para poder publicar.',
+      );
+    }
+  }
+
+  /**
+   * Consulta el perfil del negocio de la cuenta autenticada (GET /negocios/mio).
+   */
   async obtenerPerfilMio(
     usuario?: UsuarioAutenticado,
   ): Promise<RespuestaPerfilDto> {
@@ -159,14 +213,15 @@ export class NegociosService {
     const db = this.firebase.firestore();
 
     // 1. Validar categoría si fue enviada (Criterio: responder 400 si la categoría no existe)
-    if (dto.categoriaId !== undefined) {
+    const categoriaEnviada = dto.categoriaId ?? dto.categoria;
+    if (categoriaEnviada !== undefined) {
       const catDoc = await db
         .collection('categorias')
-        .doc(dto.categoriaId)
+        .doc(categoriaEnviada)
         .get();
       if (!catDoc.exists || !catDoc.data()?.activo) {
         throw new BadRequestException(
-          `La categoría '${dto.categoriaId}' no existe en el catálogo o no está activa.`,
+          `La categoría '${categoriaEnviada}' no existe en el catálogo o no está activa.`,
         );
       }
     }
@@ -181,9 +236,7 @@ export class NegociosService {
         ? dto.nombre.trim()
         : (datosActuales.nombre ?? '');
 
-    // Palabras clave derivadas del nuevo nombre
-    const nuevasPalabrasClave = normalizarPalabrasClave(nuevoNombre);
-
+    // 3. Evaluar perfil completo (RN-10)
     const datosCombinados: Record<string, any> = {
       uidDueno: uid,
       nombre: nuevoNombre,
@@ -192,8 +245,8 @@ export class NegociosService {
           ? dto.descripcion.trim()
           : (datosActuales.descripcion ?? ''),
       categoriaId:
-        dto.categoriaId !== undefined
-          ? dto.categoriaId
+        categoriaEnviada !== undefined
+          ? categoriaEnviada
           : (datosActuales.categoriaId ?? ''),
       telefono:
         dto.telefono !== undefined
@@ -211,23 +264,34 @@ export class NegociosService {
       activo: datosActuales.activo ?? true,
       aceptaReservas: datosActuales.aceptaReservas ?? true,
       tieneHorario: datosActuales.tieneHorario ?? false,
-      serviciosActivos: datosActuales.serviciosActivos ?? 0,
-      palabrasClave: nuevasPalabrasClave,
     };
 
-    // 3. Evaluar perfil completo (RN-10)
     const { perfilCompleto, camposFaltantes } =
       evaluarPerfilCompleto(datosCombinados);
     datosCombinados.perfilCompleto = perfilCompleto;
 
-    // 4. Calcular visible: activo && perfilCompleto && serviciosActivos > 0 (RN-11)
-    datosCombinados.visible = Boolean(
-      datosCombinados.activo &&
-      perfilCompleto &&
-      datosCombinados.serviciosActivos > 0,
-    );
+    // 4. Obtener nombres de servicios activos para no borrarlos de palabrasClave
+    const serviciosSnapshot = await docRef
+      .collection('servicios')
+      .where('activo', '==', true)
+      .get();
+    const nombresServiciosActivos = serviciosSnapshot.docs
+      .map((d) => d.data().nombre as string | undefined)
+      .filter((n): n is string => Boolean(n && n.trim().length > 0));
 
-    // 5. Persistir en Firestore
+    // 5. Recalcular serviciosActivos, visible y palabrasClave
+    const metadatos = recalcularMetadatosNegocio({
+      nombreNegocio: nuevoNombre,
+      perfilCompleto,
+      activo: datosCombinados.activo,
+      nombresServiciosActivos,
+    });
+
+    datosCombinados.serviciosActivos = metadatos.serviciosActivos;
+    datosCombinados.visible = metadatos.visible;
+    datosCombinados.palabrasClave = metadatos.palabrasClave;
+
+    // 6. Persistir en Firestore
     const payloadParaGuardar: Record<string, any> = {
       ...datosCombinados,
       actualizadoEn: FieldValue.serverTimestamp(),
@@ -250,6 +314,118 @@ export class NegociosService {
   }
 
   /**
+   * Publica un nuevo servicio para el negocio propio (POST /negocios/mio/servicios).
+   * Cumple con RN-05, RN-10 (perfil completo requerido, 409 si falta),
+   * negocio desactivado (403), RN-17 (guarda en subcolección con
+   * activo: true y tuvoReservas: false), RN-18 (descripción obligatoria),
+   * RN-19 (precio >= 0), RN-20 (duracionMin > 0).
+   * En la misma transacción actualiza serviciosActivos (+1), visible y palabrasClave.
+   */
+  async crearServicio(
+    usuario: UsuarioAutenticado | undefined,
+    dto: CrearServicioDto,
+  ): Promise<RespuestaServicioDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const negocioRef = db.collection('negocios').doc(uid);
+    const serviciosColRef = negocioRef.collection('servicios');
+    const nuevoServicioRef = serviciosColRef.doc();
+
+    const nombreLimpio = dto.nombre.trim();
+    const descripcionLimpia = dto.descripcion.trim();
+    const precio = Number(dto.precio);
+    const duracionMin = Number(dto.duracionMin);
+
+    return db.runTransaction(async (transaction) => {
+      // 1. Verificar estado del negocio
+      const negocioSnap = await transaction.get(negocioRef);
+      if (!negocioSnap.exists) {
+        throw new ConflictException({
+          statusCode: 409,
+          message:
+            'El perfil del negocio está incompleto. Debe completar el perfil antes de publicar servicios (RN-10).',
+          camposFaltantes: [...CAMPOS_PERFIL_COMPLETO],
+        });
+      }
+
+      const datosNegocio = negocioSnap.data() ?? {};
+
+      // 1.1 Verificar que el negocio esté activo: un negocio desactivado
+      // no puede registrar nuevos servicios.
+      this.validarNegocioActivo(datosNegocio);
+
+      const evaluacion = evaluarPerfilCompleto(datosNegocio);
+
+      if (!evaluacion.perfilCompleto || datosNegocio.perfilCompleto === false) {
+        throw new ConflictException({
+          statusCode: 409,
+          message:
+            'El perfil del negocio está incompleto. Debe completar el perfil antes de publicar servicios (RN-10).',
+          camposFaltantes: evaluacion.camposFaltantes,
+        });
+      }
+
+      // 2. Obtener servicios activos actuales dentro de la transacción
+      const serviciosActivosQuery = serviciosColRef.where('activo', '==', true);
+      const serviciosActivosSnap = await transaction.get(serviciosActivosQuery);
+
+      const nombresServiciosActivos = serviciosActivosSnap.docs
+        .map((doc) => doc.data().nombre as string | undefined)
+        .filter((n): n is string => Boolean(n && n.trim().length > 0));
+
+      // Agregar el nuevo servicio a la lista de activos
+      nombresServiciosActivos.push(nombreLimpio);
+
+      // 3. Recalcular serviciosActivos, visible y palabrasClave
+      const metadatos = recalcularMetadatosNegocio({
+        nombreNegocio: datosNegocio.nombre ?? '',
+        perfilCompleto: true,
+        activo: datosNegocio.activo ?? true,
+        nombresServiciosActivos,
+      });
+
+      // 4. Preparar datos del nuevo servicio
+      const ahora = new Date();
+      const nuevoServicioData = {
+        nombre: nombreLimpio,
+        descripcion: descripcionLimpia,
+        precio,
+        duracionMin,
+        activo: true,
+        tuvoReservas: false,
+        creadoEn: FieldValue.serverTimestamp(),
+        actualizadoEn: FieldValue.serverTimestamp(),
+      };
+
+      // 5. Operaciones de escritura en la transacción
+      transaction.set(nuevoServicioRef, nuevoServicioData);
+      transaction.update(negocioRef, {
+        serviciosActivos: metadatos.serviciosActivos,
+        visible: metadatos.visible,
+        palabrasClave: metadatos.palabrasClave,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
+
+      this.logger.log(
+        `Servicio '${nuevoServicioRef.id}' creado exitosamente para negocio '${uid}'.`,
+      );
+
+      return {
+        id: nuevoServicioRef.id,
+        nombre: nombreLimpio,
+        descripcion: descripcionLimpia,
+        precio,
+        duracionMin,
+        activo: true,
+        tuvoReservas: false,
+        creadoEn: ahora.toISOString(),
+        actualizadoEn: ahora.toISOString(),
+      };
+    });
+  }
+
+  /**
    * Retorna el catálogo ordenado de categorías activas (GET /categorias).
    */
   async listarCategorias(): Promise<CategoriaDto[]> {
@@ -261,7 +437,6 @@ export class NegociosService {
       .get();
 
     if (snapshot.empty) {
-      // Si la base de datos aún no tiene las categorías sembradas, las sembramos automáticamente
       await this.sembrarCategorias();
       return CATEGORIAS_INICIALES;
     }
@@ -321,10 +496,12 @@ export class NegociosService {
     };
 
     return {
+      id: uid,
       uidDueno: uid,
       nombre: datos.nombre ?? '',
       descripcion: datos.descripcion || undefined,
       categoriaId: datos.categoriaId || undefined,
+      categoria: datos.categoriaId || undefined,
       telefono: datos.telefono ?? '',
       correoContacto: datos.correoContacto || undefined,
       direccion: datos.direccion || undefined,

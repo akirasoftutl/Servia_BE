@@ -183,7 +183,7 @@ El documento se crea al registrarse (MVP-02) con `nombre`, `telefono`, `perfilCo
 | `correoContacto` | string | Perfil completo | Correo público del negocio. |
 | `direccion` | string | Perfil completo | Dirección en texto (D8). |
 | `zonaHoraria` | string | Sí | Zona horaria IANA para interpretar el horario local. Por defecto `America/Mexico_City`, la del sistema. |
-| `activo` | boolean | Sí | Indica si el negocio está activo. |
+| `activo` | boolean | Sí | Indica si el negocio está activo. Si está en `false`, la API responde **403** y no permite registrar nuevos servicios (MVP-07). |
 | `perfilCompleto` | boolean | Sí | `true` cuando tiene nombre, descripción, categoría, teléfono, correo de contacto y dirección (RN-10, MVP-06). Sin perfil completo no puede crear servicios (MVP-07). |
 | `aceptaReservas` | boolean | Sí | Indica si recibe nuevas solicitudes de reserva. |
 | `tieneHorario` | boolean | Sí | Indica si tiene horario configurado. |
@@ -291,6 +291,10 @@ Representa los servicios ofrecidos por un negocio.
 ### Reglas
 
 - Un servicio pertenece a exactamente un negocio por su ruta.
+- Solo se puede registrar un servicio nuevo si el negocio tiene `activo: true`. Si el negocio está desactivado, la API responde **403** y no crea el servicio (MVP-07).
+- Si falta el nombre o la descripción, la API responde **400** (RN-18); si el precio es negativo, **400** (RN-19); si la duración es 0 o negativa, **400** (RN-20). Un precio de `0` sí se acepta (RN-19).
+- Las respuestas **400** de validación incluyen `camposConError` con los nombres de los campos que fallaron, además del arreglo `message` con el detalle.
+- Si el perfil del negocio está incompleto, la API responde **409** con `camposFaltantes` y no crea el servicio (RN-10).
 - Un servicio inactivo no puede utilizarse para crear nuevas reservas.
 - Un servicio solo se elimina si `tuvoReservas` es `false`. Si ya tuvo reservas, no se puede eliminar: se desactiva para conservar el historial (D6, RN-23, RN-24).
 - Al activar, desactivar o eliminar un servicio, la API actualiza `serviciosActivos`, `visible` y `palabrasClave` del negocio (MVP-09).
