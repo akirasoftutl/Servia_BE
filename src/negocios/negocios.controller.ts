@@ -1,22 +1,37 @@
-import { Body, Controller, Get, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { SoloNegocio, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
+import { CrearServicioDto } from './dto/crear-servicio.dto.js';
 import { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
+import { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
 import { NegociosService } from './negocios.service.js';
 
 @ApiTags('negocios')
 @ApiBearerAuth()
+@SoloNegocio()
 @Controller('negocios')
 export class NegociosController {
   constructor(private readonly negociosService: NegociosService) {}
@@ -31,9 +46,11 @@ export class NegociosController {
     description: 'Perfil del negocio obtenido exitosamente.',
     type: RespuestaPerfilDto,
   })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
   @ApiForbiddenResponse({
-    description:
-      '403: La cuenta autenticada no es de tipo negocio o intenta acceder a otro negocio.',
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
   })
   async obtenerPerfilMio(
     @UsuarioActual() usuario?: UsuarioAutenticado,
@@ -45,7 +62,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Actualizar el perfil del negocio propio',
     description:
-      'Actualiza campos del perfil, valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto (RN-06, RN-07, RN-10).',
+      'Actualiza campos del perfil, valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
   })
   @ApiOkResponse({
     description: 'Perfil del negocio actualizado exitosamente.',
@@ -55,9 +72,11 @@ export class NegociosController {
     description:
       '400: Campos con formato inválido o la categoría indicada no existe en el catálogo.',
   })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
   @ApiForbiddenResponse({
-    description:
-      '403: La cuenta autenticada no es de tipo negocio o intenta modificar otro negocio.',
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
   })
   async actualizarPerfilMio(
     @UsuarioActual() usuario: UsuarioAutenticado | undefined,
@@ -66,8 +85,40 @@ export class NegociosController {
     return this.negociosService.actualizarPerfilMio(usuario, dto);
   }
 
+  @Post('mio/servicios')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Publicar un nuevo servicio para el negocio propio',
+    description:
+      'Crea un servicio activo si el perfil del negocio está completo (RN-10) y el negocio está activo. Valida nombre, descripción, precio y duración, y actualiza serviciosActivos (+1), visible y palabrasClave (RN-12, RN-17, RN-18, RN-19, RN-20).',
+  })
+  @ApiCreatedResponse({
+    description: 'Servicio creado exitosamente.',
+    type: RespuestaServicioCreadoDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Campos obligatorios faltantes o valores inválidos (precio negativo, duración <= 0, campos adicionales no permitidos).',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado y no puede registrar servicios.',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: El perfil del negocio está incompleto (RN-10). Devuelve la lista camposFaltantes.',
+  })
+  async crearServicio(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: CrearServicioDto,
+  ): Promise<RespuestaServicioCreadoDto> {
+    return this.negociosService.crearServicio(usuario, dto);
+  }
+
   @Get('mio/servicios')
-  @SoloNegocio()
   @ApiOperation({
     summary: 'Listar los servicios del negocio propio',
     description:
@@ -80,6 +131,9 @@ export class NegociosController {
   @ApiBadRequestResponse({
     description:
       '400: Filtro de estado inválido (solo se permite "activos" o "inactivos").',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
   })
   @ApiForbiddenResponse({
     description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
