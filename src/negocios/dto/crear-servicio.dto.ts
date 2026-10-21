@@ -44,6 +44,7 @@ export class CrearServicioDto {
     description: 'Precio en moneda local. Mayor o igual a 0 (RN-19)',
     example: 150,
   })
+  @IsNotEmpty({ message: 'El precio es obligatorio.' })
   @IsNumber({}, { message: 'El precio debe ser un número.' })
   @Min(0, { message: 'El precio debe ser un número mayor o igual a 0.' })
   precio!: number;
@@ -53,6 +54,7 @@ export class CrearServicioDto {
       'Duración estimada del servicio en minutos. Entero mayor a 0 (RN-20)',
     example: 45,
   })
+  @IsNotEmpty({ message: 'La duración es obligatoria.' })
   @IsInt({ message: 'La duración debe ser un número entero de minutos.' })
   @Min(1, { message: 'La duración debe ser un entero mayor a 0.' })
   duracionMin!: number;

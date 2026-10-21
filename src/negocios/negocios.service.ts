@@ -144,6 +144,20 @@ export class NegociosService {
   }
 
   /**
+   * Valida que el negocio esté activo para poder registrar nuevos servicios.
+   * Un negocio desactivado (`activo: false`) no puede publicar servicios.
+   * Si el documento no tiene el campo `activo` (documentos anteriores a RN-08)
+   * se considera activo.
+   */
+  private validarNegocioActivo(datosNegocio: Record<string, any>): void {
+    if (datosNegocio.activo === false) {
+      throw new ForbiddenException(
+        'El negocio está desactivado y no puede registrar nuevos servicios. Reactívalo para poder publicar.',
+      );
+    }
+  }
+
+  /**
    * Consulta el perfil del negocio de la cuenta autenticada (GET /negocios/mio).
    */
   async obtenerPerfilMio(
@@ -302,8 +316,9 @@ export class NegociosService {
   /**
    * Publica un nuevo servicio para el negocio propio (POST /negocios/mio/servicios).
    * Cumple con RN-05, RN-10 (perfil completo requerido, 409 si falta),
-   * RN-17 (guarda en subcolección con activo: true y tuvoReservas: false),
-   * RN-18 (descripción obligatoria), RN-19 (precio >= 0), RN-20 (duracionMin > 0).
+   * negocio desactivado (403), RN-17 (guarda en subcolección con
+   * activo: true y tuvoReservas: false), RN-18 (descripción obligatoria),
+   * RN-19 (precio >= 0), RN-20 (duracionMin > 0).
    * En la misma transacción actualiza serviciosActivos (+1), visible y palabrasClave.
    */
   async crearServicio(
@@ -335,6 +350,11 @@ export class NegociosService {
       }
 
       const datosNegocio = negocioSnap.data() ?? {};
+
+      // 1.1 Verificar que el negocio esté activo: un negocio desactivado
+      // no puede registrar nuevos servicios.
+      this.validarNegocioActivo(datosNegocio);
+
       const evaluacion = evaluarPerfilCompleto(datosNegocio);
 
       if (!evaluacion.perfilCompleto || datosNegocio.perfilCompleto === false) {

@@ -87,7 +87,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Publicar un nuevo servicio para el negocio propio',
     description:
-      'Crea un servicio activo si el perfil del negocio está completo (RN-10). Valida nombre, descripción, precio y duración, y actualiza serviciosActivos (+1), visible y palabrasClave (RN-12, RN-17, RN-18, RN-19, RN-20).',
+      'Crea un servicio activo si el perfil del negocio está completo (RN-10) y el negocio está activo. Valida nombre, descripción, precio y duración, y actualiza serviciosActivos (+1), visible y palabrasClave (RN-12, RN-17, RN-18, RN-19, RN-20).',
   })
   @ApiCreatedResponse({
     description: 'Servicio creado exitosamente.',
@@ -101,7 +101,8 @@ export class NegociosController {
     description: '401: Falta token de sesión o token inválido.',
   })
   @ApiForbiddenResponse({
-    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado y no puede registrar servicios.',
   })
   @ApiConflictResponse({
     description:

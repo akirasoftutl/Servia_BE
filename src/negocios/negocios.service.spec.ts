@@ -404,6 +404,191 @@ describe('NegociosService', () => {
       expect(fakeTransaction.update).not.toHaveBeenCalled();
     });
 
+    it('responde 403 Forbidden si el negocio está desactivado', async () => {
+      const negocioDesactivadoDoc = {
+        exists: true,
+        data: () => ({
+          nombre: 'Barbería Don Juan',
+          descripcion: 'Cortes y barba',
+          categoriaId: 'cabello-barba',
+          telefono: '4771234567',
+          correoContacto: 'contacto@donjuan.mx',
+          direccion: 'Centro 789',
+          activo: false,
+          perfilCompleto: true,
+          serviciosActivos: 2,
+        }),
+      };
+
+      const fakeTransaction = {
+        get: vi.fn((target: any) => {
+          if (target.tipo === 'query') {
+            return Promise.resolve({ docs: [] });
+          }
+          return Promise.resolve(negocioDesactivadoDoc);
+        }),
+        set: vi.fn(),
+        update: vi.fn(),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            collection: vi.fn().mockReturnValue({
+              doc: vi.fn().mockReturnValue({ id: 'srv_bloqueado_1' }),
+              where: vi.fn().mockReturnValue({ tipo: 'query' }),
+            }),
+          }),
+        }),
+        runTransaction: vi.fn((cb: (t: any) => Promise<any>) =>
+          cb(fakeTransaction),
+        ),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      try {
+        await servicio.crearServicio(usuarioNegocio, dtoServicio);
+        expect.unreachable('Debería haber lanzado ForbiddenException');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ForbiddenException);
+        const respuesta = (error as ForbiddenException).getResponse() as any;
+        expect(respuesta.statusCode).toBe(403);
+        expect(respuesta.message).toContain('desactivado');
+      }
+
+      expect(fakeTransaction.set).not.toHaveBeenCalled();
+      expect(fakeTransaction.update).not.toHaveBeenCalled();
+    });
+
+    it('permite registrar el servicio cuando el negocio está activo', async () => {
+      const negocioActivoDoc = {
+        exists: true,
+        data: () => ({
+          nombre: 'Barbería Don Juan',
+          descripcion: 'Cortes y barba',
+          categoriaId: 'cabello-barba',
+          telefono: '4771234567',
+          correoContacto: 'contacto@donjuan.mx',
+          direccion: 'Centro 789',
+          activo: true,
+          perfilCompleto: true,
+          serviciosActivos: 0,
+        }),
+      };
+
+      const fakeTransaction = {
+        get: vi.fn((target: any) => {
+          if (target.tipo === 'query') {
+            return Promise.resolve({ docs: [] });
+          }
+          return Promise.resolve(negocioActivoDoc);
+        }),
+        set: vi.fn(),
+        update: vi.fn(),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            collection: vi.fn().mockReturnValue({
+              doc: vi.fn().mockReturnValue({ id: 'srv_activo_1' }),
+              where: vi.fn().mockReturnValue({ tipo: 'query' }),
+            }),
+          }),
+        }),
+        runTransaction: vi.fn((cb: (t: any) => Promise<any>) =>
+          cb(fakeTransaction),
+        ),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.crearServicio(
+        usuarioNegocio,
+        dtoServicio,
+      );
+
+      expect(resultado.id).toBe('srv_activo_1');
+      expect(fakeTransaction.set).toHaveBeenCalled();
+      expect(fakeTransaction.update).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ visible: true }),
+      );
+    });
+
+    it('guarda el servicio dentro del negocio que lo crea (RN-12, RN-17)', async () => {
+      const negocioCompletoDoc = {
+        exists: true,
+        data: () => ({
+          nombre: 'Barbería Don Juan',
+          descripcion: 'Cortes y barba',
+          categoriaId: 'cabello-barba',
+          telefono: '4771234567',
+          correoContacto: 'contacto@donjuan.mx',
+          direccion: 'Centro 789',
+          activo: true,
+          perfilCompleto: true,
+          serviciosActivos: 0,
+        }),
+      };
+
+      const nuevoServicioDocRef = { id: 'srv_dentro_del_negocio' };
+
+      const collectionSpy = vi.fn();
+      const docSpy = vi.fn();
+      const subcollectionSpy = vi.fn();
+
+      const fakeNegocioDocRef = {
+        collection: vi.fn((nombre: string) => {
+          subcollectionSpy(nombre);
+          return {
+            doc: vi.fn(() => nuevoServicioDocRef),
+            where: vi.fn().mockReturnValue({ tipo: 'query' }),
+          };
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn((nombre: string) => {
+          collectionSpy(nombre);
+          return {
+            doc: vi.fn((id: string) => {
+              docSpy(id);
+              return fakeNegocioDocRef;
+            }),
+          };
+        }),
+        runTransaction: vi.fn((cb: (t: any) => Promise<any>) =>
+          cb({
+            get: vi.fn((target: any) => {
+              if (target.tipo === 'query') {
+                return Promise.resolve({ docs: [] });
+              }
+              return Promise.resolve(negocioCompletoDoc);
+            }),
+            set: vi.fn(),
+            update: vi.fn(),
+          }),
+        ),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await servicio.crearServicio(usuarioNegocio, dtoServicio);
+
+      // El servicio se crea en negocios/{uid}/servicios/{id}
+      expect(collectionSpy).toHaveBeenCalledWith('negocios');
+      expect(docSpy).toHaveBeenCalledWith('negocio-789');
+      expect(subcollectionSpy).toHaveBeenCalledWith('servicios');
+    });
+
     it('crea exitosamente el servicio con activo true y tuvoReservas false, actualiza serviciosActivos (+1), visible true y palabrasClave (RN-17, RN-18, RN-19, RN-20)', async () => {
       const negocioCompletoDoc = {
         exists: true,
