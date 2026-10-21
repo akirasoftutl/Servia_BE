@@ -414,16 +414,25 @@ describe('NegociosService', () => {
       expect(resultado[2].nombre).toBe('Tinte y Mechas');
       expect(resultado[2].id).toBe('srv-2');
 
-      // Verifica los campos de cada servicio
-      expect(resultado[1]).toMatchObject({
+      // Verifica los campos de cada servicio: solo los 6 solicitados
+      expect(resultado[1]).toEqual({
         id: 'srv-1',
         nombre: 'Corte de Cabello Clásico',
         descripcion: 'Corte con tijera o máquina',
         precio: 150,
         duracionMin: 45,
         activo: true,
-        tuvoReservas: false,
       });
+
+      // No se devuelven campos extra (tuvoReservas, creadoEn, actualizadoEn)
+      expect(Object.keys(resultado[1]).sort()).toEqual([
+        'activo',
+        'descripcion',
+        'duracionMin',
+        'id',
+        'nombre',
+        'precio',
+      ]);
     });
 
     it('filtra solo los servicios activos con estado=activos', async () => {

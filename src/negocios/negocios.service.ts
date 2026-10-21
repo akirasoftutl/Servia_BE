@@ -291,9 +291,6 @@ export class NegociosService {
         precio: Number(data.precio ?? 0),
         duracionMin: Number(data.duracionMin ?? 0),
         activo: Boolean(data.activo ?? true),
-        tuvoReservas: Boolean(data.tuvoReservas ?? false),
-        creadoEn: this.formatearFechaIso(data.creadoEn),
-        actualizadoEn: this.formatearFechaIso(data.actualizadoEn),
       };
     });
 

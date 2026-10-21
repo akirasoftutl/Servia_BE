@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
 
 export class RespuestaServicioDto {
   @ApiProperty({
@@ -36,22 +36,4 @@ export class RespuestaServicioDto {
     example: true,
   })
   activo!: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Indica si el servicio ha tenido reservas en su historial (RN-23, RN-24)',
-    example: false,
-  })
-  tuvoReservas?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'Fecha y hora de creación en formato ISO',
-    example: '2026-10-15T12:00:00.000Z',
-  })
-  creadoEn?: string;
-
-  @ApiPropertyOptional({
-    description: 'Fecha y hora de última actualización en formato ISO',
-    example: '2026-10-15T12:00:00.000Z',
-  })
-  actualizadoEn?: string;
 }
