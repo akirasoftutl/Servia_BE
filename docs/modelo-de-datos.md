@@ -650,8 +650,8 @@ firestore.indexes.json
 | `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
 | `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
 | `negocios` | `visible ASC`, `categoriaId ASC`, `nombre ASC` | Lista filtrada por categoría |
-| `negocios` | `visible ASC`, `palabrasClave CONTAINS` | Búsqueda por palabra |
-| `negocios` | `visible ASC`, `categoriaId ASC`, `palabrasClave CONTAINS` | Búsqueda por palabra y categoría |
+| `negocios` | `visible ASC`, `palabrasClave CONTAINS`, `nombre ASC` | Búsqueda por palabra |
+| `negocios` | `visible ASC`, `categoriaId ASC`, `palabrasClave CONTAINS`, `nombre ASC` | Búsqueda por palabra y categoría |
 
 Para desplegar las reglas y los índices: `firebase deploy --only firestore` desde la raíz del repo (`firebase.json` apunta a los dos archivos).
 
