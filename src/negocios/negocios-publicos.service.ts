@@ -1,20 +1,55 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { FieldPath } from 'firebase-admin/firestore';
+import {
+  FieldPath,
+  type Query,
+  type QueryDocumentSnapshot,
+} from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import type { ListarNegociosDto } from './dto/listar-negocios.dto.js';
 import type { RespuestaNegociosDto } from './dto/respuesta-negocios.dto.js';
+
+import { normalizarPalabrasClave } from './negocios.service.js';
+
+const TAMANO_LOTE = 50;
+const MAX_LOTES = 10;
+type Pagina = { documentos: QueryDocumentSnapshot[]; siguiente: string | null };
+
+function tieneTodas(palabrasClave: unknown, palabras: string[]): boolean {
+  return (
+    Array.isArray(palabrasClave) &&
+    palabras.every((palabra) => palabrasClave.includes(palabra))
+  );
+}
 
 @Injectable()
 export class NegociosPublicosService {
   constructor(private readonly firebase: FirebaseService) {}
 
   async listar(filtro: ListarNegociosDto): Promise<RespuestaNegociosDto> {
+    const palabras = normalizarPalabrasClave(filtro.q);
+    if (filtro.q?.trim() && palabras.length === 0) {
+      throw new BadRequestException(
+        'La búsqueda debe contener al menos una palabra o número.',
+      );
+    }
+    if (filtro.categoriaId !== undefined)
+      await this.validarCategoria(filtro.categoriaId);
     const negocios = this.firebase.firestore().collection('negocios');
     // RN-10, RN-11 y T10: visible es la fuente de verdad del listado.
     let consulta = negocios
       .where('visible', '==', true)
       .orderBy('nombre')
       .orderBy(FieldPath.documentId());
+
+    if (filtro.categoriaId !== undefined) {
+      consulta = consulta.where('categoriaId', '==', filtro.categoriaId);
+    }
+    if (palabras.length > 0) {
+      const masLarga = palabras.reduce((a, b) =>
+        a.length >= b.length ? a : b,
+      );
+      consulta = consulta.where('palabrasClave', 'array-contains', masLarga);
+    }
 
     if (filtro.cursor !== undefined) {
       const cursor = await negocios.doc(filtro.cursor).get();
@@ -30,8 +65,11 @@ export class NegociosPublicosService {
       consulta = consulta.startAfter(cursor);
     }
 
-    const snapshot = await consulta.limit(filtro.limite + 1).get();
-    const pagina = snapshot.docs.slice(0, filtro.limite);
+    const { documentos, siguiente } =
+      palabras.length > 1
+        ? await this.leerCoincidencias(consulta, filtro.limite, palabras)
+        : await this.leerPagina(consulta, filtro.limite);
+    const pagina = documentos.slice(0, filtro.limite);
     return {
       items: pagina.map((doc) => {
         const datos = doc.data();
@@ -44,10 +82,64 @@ export class NegociosPublicosService {
             datos.tieneHorario === true && datos.aceptaReservas === true,
         };
       }),
+      siguiente,
+    };
+  }
+
+  private async validarCategoria(id: string): Promise<void> {
+    const categoria = await this.firebase
+      .firestore()
+      .collection('categorias')
+      .doc(id)
+      .get();
+    if (!categoria.exists || categoria.data()?.activo !== true) {
+      throw new BadRequestException(
+        `La categoría '${id}' no existe en el catálogo o no está activa.`,
+      );
+    }
+  }
+
+  private async leerPagina(consulta: Query, limite: number): Promise<Pagina> {
+    const snapshot = await consulta.limit(limite + 1).get();
+    return {
+      documentos: snapshot.docs,
       siguiente:
-        snapshot.docs.length > filtro.limite
-          ? pagina[pagina.length - 1].id
-          : null,
+        snapshot.docs.length > limite ? snapshot.docs[limite - 1].id : null,
+    };
+  }
+
+  private async leerCoincidencias(
+    consulta: Query,
+    limite: number,
+    palabras: string[],
+  ): Promise<Pagina> {
+    const documentos: QueryDocumentSnapshot[] = [];
+    let ultimoId: string | null = null;
+    // C4, RN-10 y RN-11: Y lógico sobre candidatos visibles, hasta 500 por petición.
+    for (let lote = 0; lote < MAX_LOTES; lote++) {
+      const snapshot = await consulta.limit(TAMANO_LOTE).get();
+      const coincidencias = snapshot.docs.filter((doc) =>
+        tieneTodas(doc.data().palabrasClave, palabras),
+      );
+      documentos.push(
+        ...coincidencias.slice(0, limite + 1 - documentos.length),
+      );
+      if (documentos.length > limite) {
+        return { documentos, siguiente: documentos[limite - 1].id };
+      }
+      if (snapshot.docs.length < TAMANO_LOTE) {
+        return { documentos, siguiente: null };
+      }
+      const ultimo = snapshot.docs[snapshot.docs.length - 1];
+      ultimoId = ultimo.id;
+      consulta = consulta.startAfter(ultimo);
+    }
+    // C4: al agotar el tope, comprobar si quedan candidatos sin releer los 500.
+    // RN-10 y RN-11: count conserva todos los filtros de la consulta visible.
+    const restantes = await consulta.limit(1).count().get();
+    return {
+      documentos,
+      siguiente: restantes.data().count > 0 ? ultimoId : null,
     };
   }
 }
