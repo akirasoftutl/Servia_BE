@@ -18,7 +18,11 @@ export class NegociosPublicosService {
 
     if (filtro.cursor !== undefined) {
       const cursor = await negocios.doc(filtro.cursor).get();
-      if (!cursor.exists || cursor.data()?.visible !== true) {
+      if (
+        !cursor.exists ||
+        cursor.data()?.visible !== true ||
+        typeof cursor.data()?.nombre !== 'string'
+      ) {
         throw new BadRequestException(
           'El cursor no corresponde a un negocio visible existente.',
         );

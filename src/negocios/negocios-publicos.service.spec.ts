@@ -116,6 +116,8 @@ describe('NegociosPublicosService', () => {
     { ...documento('inexistente'), exists: false },
     documento('oculto', { visible: false }),
     documento('sin-visible', { visible: undefined }),
+    documento('sin-nombre', { nombre: undefined }),
+    documento('nombre-no-string', { nombre: 123 }),
   ])('C5 rechaza cursor $id con 400 en español', async (cursor) => {
     const { servicio, consulta } = preparar([], cursor);
     const promesa = servicio.listar({ limite: 20, cursor: cursor.id });
