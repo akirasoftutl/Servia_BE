@@ -23,6 +23,18 @@ describe('ListarNegociosDto (C5)', () => {
       ).toBeGreaterThan(0);
     },
   );
+  it('rechaza cursor de 1503 bytes UTF-8 (501 euros)', async () => {
+    const dto = plainToInstance(ListarNegociosDto, {
+      cursor: '€'.repeat(501),
+    });
+    expect((await validate(dto)).length).toBeGreaterThan(0);
+  });
+  it('acepta cursor de 1500 bytes UTF-8 (500 euros)', async () => {
+    const dto = plainToInstance(ListarNegociosDto, {
+      cursor: '€'.repeat(500),
+    });
+    expect(await validate(dto)).toEqual([]);
+  });
   it.each(['1', '50'])(
     'convierte y acepta límite %s y cursor válido',
     async (limite) => {

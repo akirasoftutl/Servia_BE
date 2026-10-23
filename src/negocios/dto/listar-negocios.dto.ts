@@ -1,13 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsByteLength,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
   Max,
-  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -31,8 +31,8 @@ export class ListarNegociosDto {
   @IsOptional()
   @IsString({ message: 'El cursor debe ser un texto.' })
   @IsNotEmpty({ message: 'El cursor no debe estar vacío.' })
-  @MaxLength(1500, {
-    message: 'El cursor debe tener como máximo 1500 caracteres.',
+  @IsByteLength(1, 1500, {
+    message: 'El cursor debe tener entre 1 y 1500 bytes UTF-8.',
   })
   @Matches(/^(?!\.\.?$)(?!__.*__$)[^/]+$/, {
     message:
