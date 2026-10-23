@@ -7,6 +7,7 @@ import {
   IsString,
   Matches,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -29,6 +30,12 @@ export class ListarNegociosDto {
   @IsOptional()
   @IsString({ message: 'El cursor debe ser un texto.' })
   @IsNotEmpty({ message: 'El cursor no debe estar vacío.' })
-  @Matches(/^[^/]+$/, { message: 'El cursor no debe contener diagonales (/).' })
+  @MaxLength(1500, {
+    message: 'El cursor debe tener como máximo 1500 caracteres.',
+  })
+  @Matches(/^(?!\.\.?$)(?!__.*__$)[^/]+$/, {
+    message:
+      'El cursor debe ser un id válido de negocio, sin diagonales (/) ni nombres reservados.',
+  })
   cursor?: string;
 }

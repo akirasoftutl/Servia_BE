@@ -15,11 +15,14 @@ describe('ListarNegociosDto (C5)', () => {
       (await validate(plainToInstance(ListarNegociosDto, { limite }))).length,
     ).toBeGreaterThan(0);
   });
-  it.each(['', 'negocios/id', 123])('rechaza cursor %s', async (cursor) => {
-    expect(
-      (await validate(plainToInstance(ListarNegociosDto, { cursor }))).length,
-    ).toBeGreaterThan(0);
-  });
+  it.each(['', 'negocios/id', 123, '.', '..', '__x__', 'a'.repeat(1501)])(
+    'rechaza cursor %s',
+    async (cursor) => {
+      expect(
+        (await validate(plainToInstance(ListarNegociosDto, { cursor }))).length,
+      ).toBeGreaterThan(0);
+    },
+  );
   it.each(['1', '50'])(
     'convierte y acepta límite %s y cursor válido',
     async (limite) => {
