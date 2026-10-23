@@ -346,6 +346,7 @@ describe('MVP-14 búsqueda y filtros', () => {
     const { servicio, limit } = prepararBusqueda(docs);
     const ids: string[] = [];
     let cursor: string | undefined;
+    let paginas = 0;
     do {
       const pagina = await servicio.listar({
         limite: 2,
@@ -354,7 +355,12 @@ describe('MVP-14 búsqueda y filtros', () => {
       });
       ids.push(...pagina.items.map((d) => d.id));
       cursor = pagina.siguiente ?? undefined;
-    } while (cursor);
+      paginas++;
+    } while (cursor && paginas < 10);
+    expect(
+      cursor,
+      'La paginación no terminó en un máximo de 10 páginas',
+    ).toBeUndefined();
     expect(ids).toEqual(['000', '030', '060', '090', '120']);
     expect(limit).toHaveBeenCalledWith(50);
   });
