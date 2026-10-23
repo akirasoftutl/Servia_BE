@@ -20,9 +20,9 @@ export class NegociosPublicosController {
   @Publico()
   @Get()
   @ApiOperation({
-    summary: 'Ver los negocios disponibles (MVP-13)',
+    summary: 'Buscar y filtrar negocios disponibles (MVP-13, MVP-14)',
     description:
-      'Consulta pública sin token (RN-01). Solo negocios visibles (RN-10, RN-11, T10), ordenados por nombre y luego por id según Firestore. Aceptan reservas si tienen horario y no las han pausado (RN-13, RN-14, RN-25). Use siguiente como cursor de la próxima página.',
+      'Consulta pública sin token (RN-01). Solo negocios visibles (RN-10, RN-11, T10), ordenados por nombre y luego por id según Firestore. Aceptan reservas si tienen horario y no las han pausado (RN-13, RN-14, RN-25). Busca por nombre del negocio o de sus servicios con q (2 a 50 caracteres, sin distinguir mayúsculas ni acentos); las palabras se combinan con Y lógico. q vacío lista todos. Permite filtrar por categoriaId activa. Use siguiente como cursor de la próxima página. La búsqueda revisa hasta 500 candidatos por petición: items puede estar vacío o corto con siguiente no nulo; continúe mientras siguiente no sea null.',
   })
   @ApiOkResponse({
     description:
@@ -31,7 +31,7 @@ export class NegociosPublicosController {
   })
   @ApiBadRequestResponse({
     description:
-      'Límite inválido (entero de 1 a 50), cursor vacío o con diagonal, o negocio del cursor inexistente o no visible (RN-10, RN-11, T10).',
+      'MVP-14: q fuera de 2 a 50 caracteres o sin palabras tras normalizar; categoriaId inválida, inexistente o inactiva; límite inválido (entero de 1 a 50), cursor vacío o con diagonal, o negocio del cursor inexistente o no visible (RN-10, RN-11, T10).',
   })
   async listar(
     @Query() filtro: ListarNegociosDto,
