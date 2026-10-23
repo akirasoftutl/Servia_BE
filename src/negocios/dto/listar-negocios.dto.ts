@@ -13,6 +13,7 @@ import {
 
 export class ListarNegociosDto {
   @ApiPropertyOptional({
+    type: 'integer',
     description: 'Cantidad de negocios por página.',
     default: 20,
     minimum: 1,
