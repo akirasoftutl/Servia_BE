@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
@@ -15,6 +16,11 @@ import type { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import type { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
 import type { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import type { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
+import type {
+  HorarioSemanaDto,
+  IntervaloHorarioDto,
+  RespuestaNegocioPublicoDto,
+} from './dto/respuesta-negocio-publico.dto.js';
 
 export const CAMPOS_PERFIL_COMPLETO = [
   'nombre',
@@ -506,6 +512,81 @@ export class NegociosService {
 
     categorias.sort((a, b) => a.orden - b.orden);
     return categorias;
+  }
+
+  /**
+   * Consulta el perfil público de un negocio visible (GET /negocios/:id).
+   * Solo responde para negocios con visible == true (RN-11).
+   * Si el negocio no existe o no es visible, responde 404.
+   * Devuelve datos generales, estado de aceptaReservas (MVP-13) y horario semanal (MVP-10).
+   */
+  async obtenerNegocioPublico(id: string): Promise<RespuestaNegocioPublicoDto> {
+    const db = this.firebase.firestore();
+
+    const negocioDoc = await db.collection('negocios').doc(id).get();
+
+    if (!negocioDoc.exists) {
+      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+    }
+
+    const datos = negocioDoc.data() ?? {};
+
+    if (datos.visible !== true) {
+      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+    }
+
+    // Consultamos el horario semanal configurado en negocios/{id}/horario/semana (MVP-10)
+    const horarioDoc = await db
+      .collection('negocios')
+      .doc(id)
+      .collection('horario')
+      .doc('semana')
+      .get();
+
+    const datosHorario = horarioDoc.exists ? (horarioDoc.data() ?? {}) : {};
+
+    const horarioPorDia = (dia: string): IntervaloHorarioDto | null => {
+      const valor = datosHorario[dia];
+      if (
+        valor &&
+        typeof valor === 'object' &&
+        typeof valor.abre === 'string' &&
+        typeof valor.cierra === 'string'
+      ) {
+        return { abre: valor.abre, cierra: valor.cierra };
+      }
+      return null;
+    };
+
+    const horario: HorarioSemanaDto = {
+      lunes: horarioPorDia('lunes'),
+      martes: horarioPorDia('martes'),
+      miercoles: horarioPorDia('miercoles'),
+      jueves: horarioPorDia('jueves'),
+      viernes: horarioPorDia('viernes'),
+      sabado: horarioPorDia('sabado'),
+      domingo: horarioPorDia('domingo'),
+    };
+
+    // aceptaReservas se calcula como en MVP-13 (horario configurado y reservas sin pausa, RN-13, RN-25)
+    const tieneHorarioConfigurado = Boolean(
+      datos.tieneHorario || horarioDoc.exists,
+    );
+    const reservasSinPausa = datos.aceptaReservas !== false;
+    const aceptaReservas = tieneHorarioConfigurado && reservasSinPausa;
+
+    return {
+      id: negocioDoc.id,
+      nombre: datos.nombre ?? '',
+      descripcion: datos.descripcion || undefined,
+      categoriaId: datos.categoriaId ?? '',
+      categoria: datos.categoriaId ?? '',
+      direccion: datos.direccion || undefined,
+      telefono: datos.telefono ?? '',
+      correoContacto: datos.correoContacto || undefined,
+      aceptaReservas,
+      horario,
+    };
   }
 
   /**

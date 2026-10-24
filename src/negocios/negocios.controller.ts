@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Param,
   Put,
   Query,
 } from '@nestjs/common';
@@ -14,12 +15,14 @@ import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
+  ApiParam,
   ApiOperation,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { SoloNegocio, UsuarioActual } from '../comun/auth/decoradores.js';
+import { Publico, SoloNegocio, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
 import { CrearServicioDto } from './dto/crear-servicio.dto.js';
@@ -27,6 +30,7 @@ import { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
 import { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
+import { RespuestaNegocioPublicoDto } from './dto/respuesta-negocio-publico.dto.js';
 import { NegociosService } from './negocios.service.js';
 
 @ApiTags('negocios')
@@ -143,5 +147,30 @@ export class NegociosController {
     @Query() filtro: FiltroServiciosDto,
   ): Promise<RespuestaServicioDto[]> {
     return this.negociosService.listarMisServicios(usuario, filtro);
+  }
+
+  @Publico()
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Consultar el perfil público de un negocio',
+    description:
+      'Devuelve el perfil público de un negocio visible: sus datos, su horario de la semana y si acepta reservas ahora. Solo responde para negocios con visible == true (RN-11, RN-25).',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador único del negocio (UID del dueño)',
+    example: 'yU871kLm90PqRstUvwXyz',
+  })
+  @ApiOkResponse({
+    description: 'Perfil público del negocio obtenido exitosamente.',
+    type: RespuestaNegocioPublicoDto,
+  })
+  @ApiNotFoundResponse({
+    description: '404: El negocio no existe o no es visible (RN-11).',
+  })
+  async obtenerNegocioPublico(
+    @Param('id') id: string,
+  ): Promise<RespuestaNegocioPublicoDto> {
+    return this.negociosService.obtenerNegocioPublico(id);
   }
 }

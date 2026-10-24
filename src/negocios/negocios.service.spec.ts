@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
@@ -1170,6 +1171,270 @@ describe('NegociosService', () => {
       await expect(
         servicio.listarMisServicios(usuarioCliente),
       ).rejects.toThrow(ForbiddenException);
+    });
+  });
+  describe('obtenerNegocioPublico (MVP-15, Issue #44)', () => {
+    it('devuelve el perfil público con horario completo y aceptaReservas: true cuando el negocio es visible y tiene horario', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-visible-1',
+        data: () => ({
+          nombre: 'Barbería El Bigote',
+          descripcion: 'Cortes clásicos y afeitado tradicional',
+          categoriaId: 'cabello-barba',
+          direccion: 'Av. Las Torres 123, León, Gto.',
+          telefono: '4771234567',
+          correoContacto: 'contacto@elbigote.mx',
+          visible: true,
+          tieneHorario: true,
+          aceptaReservas: true,
+        }),
+      };
+
+      const mockHorarioDoc = {
+        exists: true,
+        data: () => ({
+          lunes: { abre: '09:00', cierra: '18:00' },
+          martes: { abre: '09:00', cierra: '18:00' },
+          miercoles: { abre: '09:00', cierra: '18:00' },
+          jueves: { abre: '09:00', cierra: '18:00' },
+          viernes: { abre: '09:00', cierra: '18:00' },
+          sabado: { abre: '10:00', cierra: '14:00' },
+          domingo: null,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                collection: vi.fn((subCol: string) => {
+                  if (subCol === 'horario') {
+                    return {
+                      doc: vi.fn(() => ({
+                        get: vi.fn().mockResolvedValue(mockHorarioDoc),
+                      })),
+                    };
+                  }
+                  return {};
+                }),
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.obtenerNegocioPublico('negocio-visible-1');
+
+      expect(resultado.id).toBe('negocio-visible-1');
+      expect(resultado.nombre).toBe('Barbería El Bigote');
+      expect(resultado.descripcion).toBe('Cortes clásicos y afeitado tradicional');
+      expect(resultado.categoriaId).toBe('cabello-barba');
+      expect(resultado.categoria).toBe('cabello-barba');
+      expect(resultado.direccion).toBe('Av. Las Torres 123, León, Gto.');
+      expect(resultado.telefono).toBe('4771234567');
+      expect(resultado.correoContacto).toBe('contacto@elbigote.mx');
+      expect(resultado.aceptaReservas).toBe(true);
+      expect(resultado.horario.lunes).toEqual({ abre: '09:00', cierra: '18:00' });
+      expect(resultado.horario.sabado).toEqual({ abre: '10:00', cierra: '14:00' });
+      expect(resultado.horario.domingo).toBeNull();
+    });
+
+    it('devuelve null en el día de descanso y respeta los días configurados', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-descanso',
+        data: () => ({
+          nombre: 'Estética Luz',
+          categoriaId: 'estetica-facial-corporal',
+          telefono: '4779876543',
+          visible: true,
+          tieneHorario: true,
+          aceptaReservas: true,
+        }),
+      };
+
+      const mockHorarioDoc = {
+        exists: true,
+        data: () => ({
+          lunes: null,
+          martes: { abre: '10:00', cierra: '19:00' },
+          miercoles: { abre: '10:00', cierra: '19:00' },
+          jueves: { abre: '10:00', cierra: '19:00' },
+          viernes: { abre: '10:00', cierra: '19:00' },
+          sabado: null,
+          domingo: null,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+            collection: vi.fn().mockReturnValue({
+              doc: vi.fn().mockReturnValue({
+                get: vi.fn().mockResolvedValue(mockHorarioDoc),
+              }),
+            }),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.obtenerNegocioPublico('negocio-descanso');
+      expect(resultado.horario.lunes).toBeNull();
+      expect(resultado.horario.martes).toEqual({ abre: '10:00', cierra: '19:00' });
+      expect(resultado.horario.sabado).toBeNull();
+      expect(resultado.horario.domingo).toBeNull();
+    });
+
+    it('devuelve aceptaReservas: false si el negocio tiene pausadas las reservas (aceptaReservas: false)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-pausado',
+        data: () => ({
+          nombre: 'Spa Relax',
+          categoriaId: 'estetica-facial-corporal',
+          telefono: '4775551234',
+          visible: true,
+          tieneHorario: true,
+          aceptaReservas: false,
+        }),
+      };
+
+      const mockHorarioDoc = {
+        exists: true,
+        data: () => ({
+          lunes: { abre: '09:00', cierra: '18:00' },
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+            collection: vi.fn().mockReturnValue({
+              doc: vi.fn().mockReturnValue({
+                get: vi.fn().mockResolvedValue(mockHorarioDoc),
+              }),
+            }),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.obtenerNegocioPublico('negocio-pausado');
+      expect(resultado.aceptaReservas).toBe(false);
+    });
+
+    it('devuelve todos los días en null y aceptaReservas: false si aún no tiene horario configurado', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-sin-horario',
+        data: () => ({
+          nombre: 'Gimnasio Fit',
+          categoriaId: 'fitness',
+          telefono: '4771112233',
+          visible: true,
+          tieneHorario: false,
+          aceptaReservas: true,
+        }),
+      };
+
+      const mockHorarioDoc = {
+        exists: false,
+        data: () => null,
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+            collection: vi.fn().mockReturnValue({
+              doc: vi.fn().mockReturnValue({
+                get: vi.fn().mockResolvedValue(mockHorarioDoc),
+              }),
+            }),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.obtenerNegocioPublico('negocio-sin-horario');
+      expect(resultado.aceptaReservas).toBe(false);
+      expect(resultado.horario.lunes).toBeNull();
+      expect(resultado.horario.martes).toBeNull();
+      expect(resultado.horario.miercoles).toBeNull();
+      expect(resultado.horario.jueves).toBeNull();
+      expect(resultado.horario.viernes).toBeNull();
+      expect(resultado.horario.sabado).toBeNull();
+      expect(resultado.horario.domingo).toBeNull();
+    });
+
+    it('lanza 404 NotFound si el negocio no existe en Firestore', async () => {
+      const mockNegocioDoc = {
+        exists: false,
+        data: () => null,
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.obtenerNegocioPublico('negocio-inexistente'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lanza 404 NotFound si el negocio existe pero visible es false (RN-11)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-no-visible',
+        data: () => ({
+          nombre: 'Negocio Oculto',
+          visible: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.obtenerNegocioPublico('negocio-no-visible'),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });
