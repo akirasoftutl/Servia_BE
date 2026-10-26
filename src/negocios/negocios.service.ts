@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
@@ -15,6 +16,15 @@ import type { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import type { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
 import type { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import type { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
+import type {
+  HorarioSemanaDto,
+  IntervaloHorarioDto,
+  RespuestaNegocioPublicoDto,
+} from './dto/respuesta-negocio-publico.dto.js';
+import type {
+  RespuestaDetalleServicioPublicoDto,
+  RespuestaServicioPublicoDto,
+} from './dto/respuesta-servicio-publico.dto.js';
 
 export const CAMPOS_PERFIL_COMPLETO = [
   'nombre',
@@ -151,11 +161,12 @@ export class NegociosService {
    * Si el documento no tiene el campo `activo` (documentos anteriores a RN-08)
    * se considera activo.
    */
-  private validarNegocioActivo(datosNegocio: Record<string, any>): void {
+  private validarNegocioActivo(
+    datosNegocio: Record<string, any>,
+    mensaje = 'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+  ): void {
     if (datosNegocio.activo === false) {
-      throw new ForbiddenException(
-        'El negocio está desactivado y no puede registrar nuevos servicios. Reactívalo para poder publicar.',
-      );
+      throw new ForbiddenException(mensaje);
     }
   }
 
@@ -232,6 +243,11 @@ export class NegociosService {
     const docRef = db.collection('negocios').doc(uid);
     const snapshot = await docRef.get();
     const datosActuales = snapshot.exists ? (snapshot.data() ?? {}) : {};
+
+    this.validarNegocioActivo(
+      datosActuales,
+      'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+    );
 
     const nuevoNombre =
       dto.nombre !== undefined
@@ -355,7 +371,10 @@ export class NegociosService {
 
       // 1.1 Verificar que el negocio esté activo: un negocio desactivado
       // no puede registrar nuevos servicios.
-      this.validarNegocioActivo(datosNegocio);
+      this.validarNegocioActivo(
+        datosNegocio,
+        'El negocio está desactivado y no puede registrar nuevos servicios. Reactívalo para poder publicar.',
+      );
 
       const evaluacion = evaluarPerfilCompleto(datosNegocio);
 
@@ -506,6 +525,181 @@ export class NegociosService {
 
     categorias.sort((a, b) => a.orden - b.orden);
     return categorias;
+  }
+
+  /**
+   * Consulta el perfil público de un negocio visible (GET /negocios/:id).
+   * Solo responde para negocios con visible == true (RN-11).
+   * Si el negocio no existe o no es visible, responde 404.
+   * Devuelve datos generales, estado de aceptaReservas (MVP-13) y horario semanal (MVP-10).
+   */
+  async obtenerNegocioPublico(id: string): Promise<RespuestaNegocioPublicoDto> {
+    const db = this.firebase.firestore();
+
+    const negocioDoc = await db.collection('negocios').doc(id).get();
+
+    if (!negocioDoc.exists) {
+      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+    }
+
+    const datos = negocioDoc.data() ?? {};
+
+    if (datos.visible !== true) {
+      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+    }
+
+    // Consultamos el horario semanal configurado en negocios/{id}/horario/semana (MVP-10)
+    const horarioDoc = await db
+      .collection('negocios')
+      .doc(id)
+      .collection('horario')
+      .doc('semana')
+      .get();
+
+    const datosHorario = horarioDoc.exists ? (horarioDoc.data() ?? {}) : {};
+
+    const horarioPorDia = (dia: string): IntervaloHorarioDto | null => {
+      const valor = datosHorario[dia];
+      if (
+        valor &&
+        typeof valor === 'object' &&
+        typeof valor.abre === 'string' &&
+        typeof valor.cierra === 'string'
+      ) {
+        return { abre: valor.abre, cierra: valor.cierra };
+      }
+      return null;
+    };
+
+    const horario: HorarioSemanaDto = {
+      lunes: horarioPorDia('lunes'),
+      martes: horarioPorDia('martes'),
+      miercoles: horarioPorDia('miercoles'),
+      jueves: horarioPorDia('jueves'),
+      viernes: horarioPorDia('viernes'),
+      sabado: horarioPorDia('sabado'),
+      domingo: horarioPorDia('domingo'),
+    };
+
+    // aceptaReservas se calcula como en MVP-13 (horario configurado y reservas sin pausa, RN-13, RN-25)
+    const tieneHorarioConfigurado = Boolean(
+      datos.tieneHorario || horarioDoc.exists,
+    );
+    const reservasSinPausa = datos.aceptaReservas !== false;
+    const aceptaReservas = tieneHorarioConfigurado && reservasSinPausa;
+
+    return {
+      id: negocioDoc.id,
+      nombre: datos.nombre ?? '',
+      descripcion: datos.descripcion || undefined,
+      categoriaId: datos.categoriaId ?? '',
+      categoria: datos.categoriaId ?? '',
+      direccion: datos.direccion || undefined,
+      telefono: datos.telefono ?? '',
+      correoContacto: datos.correoContacto || undefined,
+      aceptaReservas,
+      horario,
+    };
+  }
+
+  /**
+   * Valida que un negocio pueda mostrarse públicamente: debe existir, ser
+   * visible y estar activo. Un negocio desactivado (activo: false) no expone
+   * sus servicios aunque su campo visible haya quedado desactualizado (RN-08).
+   */
+  private validarNegocioPublicoDisponible(
+    datosNegocio: Record<string, any>,
+  ): void {
+    if (datosNegocio.visible !== true || datosNegocio.activo === false) {
+      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+    }
+  }
+
+  /**
+   * Lista los servicios activos de un negocio visible (GET /negocios/:id/servicios).
+   * Solo responde si el negocio existe, está activo y tiene visible == true (RN-08, RN-11).
+   * Los servicios inactivos nunca se devuelven (RN-16, RN-21).
+   * Devuelve los servicios ordenados alfabéticamente por nombre (A-Z).
+   */
+  async listarServiciosPublicos(
+    negocioId: string,
+  ): Promise<RespuestaServicioPublicoDto[]> {
+    const db = this.firebase.firestore();
+
+    const negocioDoc = await db.collection('negocios').doc(negocioId).get();
+    if (!negocioDoc.exists) {
+      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+    }
+
+    this.validarNegocioPublicoDisponible(negocioDoc.data() ?? {});
+
+    const snapshot = await db
+      .collection('negocios')
+      .doc(negocioId)
+      .collection('servicios')
+      .where('activo', '==', true)
+      .get();
+
+    const servicios: RespuestaServicioPublicoDto[] = snapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        nombre: (data.nombre as string | undefined) ?? '',
+        precio: Number(data.precio ?? 0),
+        duracionMin: Number(data.duracionMin ?? 0),
+      };
+    });
+
+    // Ordenamiento por nombre alfabéticamente (A-Z) en memoria
+    // para evitar requerir índices compuestos en Firestore
+    servicios.sort((a, b) =>
+      a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' }),
+    );
+
+    return servicios;
+  }
+
+  /**
+   * Obtiene el detalle con descripción de un servicio activo de un negocio visible (GET /negocios/:id/servicios/:servicioId).
+   * Solo responde si el negocio existe, está activo y es visible (RN-08, RN-11).
+   * Si el negocio no es visible, o el servicio no existe o está inactivo (activo !== true), responde 404 (RN-16, RN-21).
+   */
+  async obtenerDetalleServicioPublico(
+    negocioId: string,
+    servicioId: string,
+  ): Promise<RespuestaDetalleServicioPublicoDto> {
+    const db = this.firebase.firestore();
+
+    const negocioDoc = await db.collection('negocios').doc(negocioId).get();
+    if (!negocioDoc.exists) {
+      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+    }
+
+    this.validarNegocioPublicoDisponible(negocioDoc.data() ?? {});
+
+    const servicioDoc = await db
+      .collection('negocios')
+      .doc(negocioId)
+      .collection('servicios')
+      .doc(servicioId)
+      .get();
+
+    if (!servicioDoc.exists) {
+      throw new NotFoundException('Servicio no encontrado o no está disponible.');
+    }
+
+    const data = servicioDoc.data() ?? {};
+    if (data.activo !== true) {
+      throw new NotFoundException('Servicio no encontrado o no está disponible.');
+    }
+
+    return {
+      id: servicioDoc.id,
+      nombre: (data.nombre as string | undefined) ?? '',
+      descripcion: (data.descripcion as string | undefined) ?? '',
+      precio: Number(data.precio ?? 0),
+      duracionMin: Number(data.duracionMin ?? 0),
+    };
   }
 
   /**
