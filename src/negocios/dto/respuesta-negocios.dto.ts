@@ -1,0 +1,34 @@
+import { ApiProperty } from '@nestjs/swagger';
+
+export class NegocioPublicoDto {
+  @ApiProperty({ description: 'Id del negocio.' })
+  id!: string;
+
+  @ApiProperty({ description: 'Nombre del negocio.' })
+  nombre!: string;
+
+  @ApiProperty({
+    description: 'Id de la categoría, o null si falta.',
+    type: String,
+    nullable: true,
+  })
+  categoriaId!: string | null;
+
+  @ApiProperty({
+    description: 'Tiene horario y acepta reservas (RN-13, RN-14, RN-25).',
+  })
+  aceptaReservas!: boolean;
+}
+
+export class RespuestaNegociosDto {
+  @ApiProperty({ type: [NegocioPublicoDto] })
+  items!: NegocioPublicoDto[];
+
+  @ApiProperty({
+    description:
+      'Id del último negocio de la página si hay más resultados; null al terminar.',
+    type: String,
+    nullable: true,
+  })
+  siguiente!: string | null;
+}
