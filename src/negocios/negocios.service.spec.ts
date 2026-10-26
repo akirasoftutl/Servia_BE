@@ -340,6 +340,44 @@ describe('NegociosService', () => {
       expect(respuesta.palabrasClave).toContain('premium');
     });
 
+    it('lanza ForbiddenException si el negocio está desactivado (activo: false) (RN-08)', async () => {
+      const negocioDesactivadoDoc = {
+        exists: true,
+        data: () => ({
+          nombre: 'Negocio Desactivado',
+          activo: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn((nombre: string) => {
+          if (nombre === 'negocios') {
+            return {
+              doc: vi.fn().mockReturnValue({
+                get: vi.fn().mockResolvedValue(negocioDesactivadoDoc),
+              }),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const usuarioNegocio: UsuarioAutenticado = {
+        uid: 'negocio-123',
+        tipo: 'negocio',
+      };
+
+      await expect(
+        servicio.actualizarPerfilMio(usuarioNegocio, {
+          nombre: 'Intento de Modificación',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
     it('obtiene el perfil propio con perfilCompleto false y campos faltantes si está recién registrado', async () => {
       const snapshotNegocioNoExiste = {
         exists: false,
@@ -1434,6 +1472,456 @@ describe('NegociosService', () => {
 
       await expect(
         servicio.obtenerNegocioPublico('negocio-no-visible'),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('listarServiciosPublicos (MVP-16, Issue #45)', () => {
+    it('devuelve solo los servicios activos ordenados alfabéticamente por nombre', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-1',
+        data: () => ({
+          nombre: 'Barbería VIP',
+          visible: true,
+        }),
+      };
+
+      const mockServiciosDocs = [
+        {
+          id: 'srv-2',
+          data: () => ({
+            nombre: 'Corte Clásico',
+            precio: 150,
+            duracionMin: 30,
+            activo: true,
+          }),
+        },
+        {
+          id: 'srv-1',
+          data: () => ({
+            nombre: 'Afeitado Tradicional',
+            precio: 100,
+            duracionMin: 20,
+            activo: true,
+          }),
+        },
+        {
+          id: 'srv-3',
+          data: () => ({
+            nombre: 'Tinte de Barba',
+            precio: 200,
+            duracionMin: 45,
+            activo: true,
+          }),
+        },
+      ];
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                collection: vi.fn((subCol: string) => {
+                  if (subCol === 'servicios') {
+                    return {
+                      where: vi.fn((campo: string, op: string, valor: any) => {
+                        if (campo === 'activo' && op === '==' && valor === true) {
+                          return {
+                            get: vi.fn().mockResolvedValue({
+                              docs: mockServiciosDocs,
+                            }),
+                          };
+                        }
+                        return { get: vi.fn().mockResolvedValue({ docs: [] }) };
+                      }),
+                    };
+                  }
+                  return {};
+                }),
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.listarServiciosPublicos('negocio-1');
+
+      expect(resultado).toHaveLength(3);
+      expect(resultado[0].nombre).toBe('Afeitado Tradicional');
+      expect(resultado[0].precio).toBe(100);
+      expect(resultado[0].duracionMin).toBe(20);
+      expect(resultado[1].nombre).toBe('Corte Clásico');
+      expect(resultado[2].nombre).toBe('Tinte de Barba');
+      expect((resultado[0] as any).descripcion).toBeUndefined();
+    });
+
+    it('devuelve array vacío si el negocio es visible pero no tiene servicios activos', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-sin-servicios',
+        data: () => ({
+          nombre: 'Spa Nuevo',
+          visible: true,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                collection: vi.fn((subCol: string) => {
+                  if (subCol === 'servicios') {
+                    return {
+                      where: vi.fn().mockReturnValue({
+                        get: vi.fn().mockResolvedValue({ docs: [] }),
+                      }),
+                    };
+                  }
+                  return {};
+                }),
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.listarServiciosPublicos('negocio-sin-servicios');
+      expect(resultado).toEqual([]);
+    });
+
+    it('lanza 404 NotFoundException si el negocio no existe', async () => {
+      const mockNegocioDoc = {
+        exists: false,
+        data: () => null,
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.listarServiciosPublicos('negocio-inexistente'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lanza 404 NotFoundException si el negocio existe pero visible es false (RN-11)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-oculto',
+        data: () => ({
+          nombre: 'Negocio Oculto',
+          visible: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.listarServiciosPublicos('negocio-oculto'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lanza 404 NotFoundException si el negocio está desactivado aunque visible sea true (RN-08)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-inactivo',
+        data: () => ({
+          nombre: 'Negocio Inactivo',
+          visible: true,
+          activo: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.listarServiciosPublicos('negocio-inactivo'),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('obtenerDetalleServicioPublico (MVP-16, Issue #45)', () => {
+    it('devuelve el detalle del servicio con descripción si el negocio es visible y el servicio está activo', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-1',
+        data: () => ({
+          nombre: 'Barbería VIP',
+          visible: true,
+        }),
+      };
+
+      const mockServicioDoc = {
+        exists: true,
+        id: 'srv-corte-1',
+        data: () => ({
+          nombre: 'Corte Clásico',
+          descripcion: 'Corte de tijera con lavado y peinado con cera',
+          precio: 180,
+          duracionMin: 35,
+          activo: true,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                collection: vi.fn((subCol: string) => {
+                  if (subCol === 'servicios') {
+                    return {
+                      doc: vi.fn(() => ({
+                        get: vi.fn().mockResolvedValue(mockServicioDoc),
+                      })),
+                    };
+                  }
+                  return {};
+                }),
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.obtenerDetalleServicioPublico(
+        'negocio-1',
+        'srv-corte-1',
+      );
+
+      expect(resultado.id).toBe('srv-corte-1');
+      expect(resultado.nombre).toBe('Corte Clásico');
+      expect(resultado.descripcion).toBe(
+        'Corte de tijera con lavado y peinado con cera',
+      );
+      expect(resultado.precio).toBe(180);
+      expect(resultado.duracionMin).toBe(35);
+    });
+
+    it('lanza 404 NotFoundException si el negocio no existe', async () => {
+      const mockNegocioDoc = {
+        exists: false,
+        data: () => null,
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.obtenerDetalleServicioPublico('negocio-inexistente', 'srv-1'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lanza 404 NotFoundException si el negocio existe pero visible es false (RN-11)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-no-visible',
+        data: () => ({
+          nombre: 'Negocio No Visible',
+          visible: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.obtenerDetalleServicioPublico('negocio-no-visible', 'srv-1'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lanza 404 NotFoundException si el negocio está desactivado aunque visible sea true (RN-08)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-inactivo',
+        data: () => ({
+          nombre: 'Negocio Inactivo',
+          visible: true,
+          activo: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.obtenerDetalleServicioPublico('negocio-inactivo', 'srv-1'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lanza 404 NotFoundException si el negocio es visible pero el servicio no existe', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-1',
+        data: () => ({
+          nombre: 'Barbería VIP',
+          visible: true,
+        }),
+      };
+
+      const mockServicioDoc = {
+        exists: false,
+        data: () => null,
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                collection: vi.fn((subCol: string) => {
+                  if (subCol === 'servicios') {
+                    return {
+                      doc: vi.fn(() => ({
+                        get: vi.fn().mockResolvedValue(mockServicioDoc),
+                      })),
+                    };
+                  }
+                  return {};
+                }),
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.obtenerDetalleServicioPublico('negocio-1', 'srv-inexistente'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lanza 404 NotFoundException si el negocio es visible pero el servicio está inactivo (activo: false) (RN-16, RN-21)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-1',
+        data: () => ({
+          nombre: 'Barbería VIP',
+          visible: true,
+        }),
+      };
+
+      const mockServicioDoc = {
+        exists: true,
+        id: 'srv-inactivo',
+        data: () => ({
+          nombre: 'Servicio Inactivo Antiguo',
+          descripcion: 'Ya no se ofrece',
+          precio: 100,
+          duracionMin: 20,
+          activo: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                collection: vi.fn((subCol: string) => {
+                  if (subCol === 'servicios') {
+                    return {
+                      doc: vi.fn(() => ({
+                        get: vi.fn().mockResolvedValue(mockServicioDoc),
+                      })),
+                    };
+                  }
+                  return {};
+                }),
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.obtenerDetalleServicioPublico('negocio-1', 'srv-inactivo'),
       ).rejects.toThrow(NotFoundException);
     });
   });

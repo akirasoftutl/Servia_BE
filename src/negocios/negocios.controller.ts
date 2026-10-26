@@ -31,6 +31,10 @@ import { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
 import { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
 import { RespuestaNegocioPublicoDto } from './dto/respuesta-negocio-publico.dto.js';
+import {
+  RespuestaDetalleServicioPublicoDto,
+  RespuestaServicioPublicoDto,
+} from './dto/respuesta-servicio-publico.dto.js';
 import { NegociosService } from './negocios.service.js';
 
 @ApiTags('negocios')
@@ -80,7 +84,8 @@ export class NegociosController {
     description: '401: Falta token de sesión o token inválido.',
   })
   @ApiForbiddenResponse({
-    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
   })
   async actualizarPerfilMio(
     @UsuarioActual() usuario: UsuarioAutenticado | undefined,
@@ -172,5 +177,63 @@ export class NegociosController {
     @Param('id') id: string,
   ): Promise<RespuestaNegocioPublicoDto> {
     return this.negociosService.obtenerNegocioPublico(id);
+  }
+
+  @Publico()
+  @Get(':id/servicios')
+  @ApiOperation({
+    summary: 'Listar los servicios activos de un negocio visible',
+    description:
+      'Devuelve la lista de servicios activos de un negocio visible y activo, ordenados alfabéticamente por nombre (RN-08, RN-11, RN-16, RN-21). Si el negocio no existe, está desactivado o no es visible, responde 404.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador único del negocio (UID del dueño)',
+    example: 'yU871kLm90PqRstUvwXyz',
+  })
+  @ApiOkResponse({
+    description: 'Lista de servicios activos del negocio obtenida exitosamente.',
+    type: [RespuestaServicioPublicoDto],
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: El negocio no existe, está desactivado o no es visible (RN-08, RN-11).',
+  })
+  async listarServiciosPublicos(
+    @Param('id') id: string,
+  ): Promise<RespuestaServicioPublicoDto[]> {
+    return this.negociosService.listarServiciosPublicos(id);
+  }
+
+  @Publico()
+  @Get(':id/servicios/:servicioId')
+  @ApiOperation({
+    summary: 'Consultar el detalle de un servicio activo de un negocio visible',
+    description:
+      'Devuelve el detalle con descripción de un servicio activo de un negocio visible y activo (RN-08, RN-11, RN-16, RN-18, RN-21). Si el negocio no existe, está desactivado o no es visible, o el servicio no existe o está inactivo, responde 404.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador único del negocio (UID del dueño)',
+    example: 'yU871kLm90PqRstUvwXyz',
+  })
+  @ApiParam({
+    name: 'servicioId',
+    description: 'Identificador único del servicio',
+    example: 'srv_corte_clasico_123',
+  })
+  @ApiOkResponse({
+    description: 'Detalle del servicio obtenido exitosamente.',
+    type: RespuestaDetalleServicioPublicoDto,
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: El negocio no existe, está desactivado o no es visible, o el servicio no existe o está inactivo (RN-08, RN-11, RN-16, RN-21).',
+  })
+  async obtenerDetalleServicioPublico(
+    @Param('id') id: string,
+    @Param('servicioId') servicioId: string,
+  ): Promise<RespuestaDetalleServicioPublicoDto> {
+    return this.negociosService.obtenerDetalleServicioPublico(id, servicioId);
   }
 }
