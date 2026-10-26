@@ -47,3 +47,56 @@ describe('ListarNegociosDto (C5)', () => {
     },
   );
 });
+
+describe('MVP-14 C6 y F1: parámetros de búsqueda', () => {
+  it.each(['a', 'a'.repeat(51), 42])('rechaza q inválido %s', async (q) => {
+    expect(
+      (await validate(plainToInstance(ListarNegociosDto, { q }))).length,
+    ).toBeGreaterThan(0);
+  });
+  it.each(['co', 'a'.repeat(50)])(
+    'acepta q de 2 a 50 caracteres',
+    async (q) => {
+      expect(await validate(plainToInstance(ListarNegociosDto, { q }))).toEqual(
+        [],
+      );
+    },
+  );
+  it.each(['', '   '])('trata q vacío como ausente', async (q) => {
+    const dto = plainToInstance(ListarNegociosDto, { q });
+    expect(dto.q).toBeUndefined();
+    expect(await validate(dto)).toEqual([]);
+  });
+  it('F1 valida la longitud después de trim', async () => {
+    const errores = await validate(
+      plainToInstance(ListarNegociosDto, { q: ' a ' }),
+    );
+    expect(errores[0].constraints).toHaveProperty('minLength');
+  });
+  it('F1 conserva q recortado válido', async () => {
+    const dto = plainToInstance(ListarNegociosDto, { q: '  co  ' });
+    expect(dto.q).toBe('co');
+    expect(await validate(dto)).toEqual([]);
+  });
+  it.each(['', '/', '.', '..', '__x__', 123, 'a'.repeat(1501)])(
+    'rechaza categoría inválida',
+    async (categoriaId) => {
+      expect(
+        (await validate(plainToInstance(ListarNegociosDto, { categoriaId })))
+          .length,
+      ).toBeGreaterThan(0);
+    },
+  );
+  it('acepta categoría válida y rechaza parámetros extra', async () => {
+    expect(
+      await validate(
+        plainToInstance(ListarNegociosDto, { categoriaId: 'cabello' }),
+      ),
+    ).toEqual([]);
+    const errores = await validate(
+      plainToInstance(ListarNegociosDto, { extra: 'x' }),
+      { whitelist: true, forbidNonWhitelisted: true },
+    );
+    expect(errores[0].constraints).toHaveProperty('whitelistValidation');
+  });
+});

@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsByteLength,
   IsInt,
@@ -8,10 +8,44 @@ import {
   IsString,
   Matches,
   Max,
+  MaxLength,
+  MinLength,
   Min,
 } from 'class-validator';
 
 export class ListarNegociosDto {
+  @ApiPropertyOptional({
+    description:
+      'Texto de búsqueda por negocio o servicio; vacío equivale a listar todos.',
+    minLength: 2,
+    maxLength: 50,
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() || undefined : value,
+  )
+  @IsOptional()
+  @IsString({ message: 'La búsqueda debe ser un texto.' })
+  @MinLength(2, { message: 'La búsqueda debe tener al menos 2 caracteres.' })
+  @MaxLength(50, {
+    message: 'La búsqueda debe tener como máximo 50 caracteres.',
+  })
+  q?: string;
+
+  @ApiPropertyOptional({
+    description: 'Id de una categoría activa del catálogo.',
+  })
+  @IsOptional()
+  @IsString({ message: 'La categoría debe ser un texto.' })
+  @IsNotEmpty({ message: 'La categoría no debe estar vacía.' })
+  @IsByteLength(1, 1500, {
+    message: 'La categoría debe tener entre 1 y 1500 bytes UTF-8.',
+  })
+  @Matches(/^(?!\.\.?$)(?!__.*__$)[^/]+$/, {
+    message:
+      'La categoría debe ser un id válido, sin diagonales (/) ni nombres reservados.',
+  })
+  categoriaId?: string;
+
   @ApiPropertyOptional({
     type: 'integer',
     description: 'Cantidad de negocios por página.',

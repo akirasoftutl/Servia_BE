@@ -117,6 +117,10 @@
         {
           "fieldPath": "palabrasClave",
           "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "nombre",
+          "order": "ASCENDING"
         }
       ]
     },
@@ -135,6 +139,10 @@
         {
           "fieldPath": "palabrasClave",
           "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "nombre",
+          "order": "ASCENDING"
         }
       ]
     }
