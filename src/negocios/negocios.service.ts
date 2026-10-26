@@ -603,8 +603,21 @@ export class NegociosService {
   }
 
   /**
+   * Valida que un negocio pueda mostrarse públicamente: debe existir, ser
+   * visible y estar activo. Un negocio desactivado (activo: false) no expone
+   * sus servicios aunque su campo visible haya quedado desactualizado (RN-08).
+   */
+  private validarNegocioPublicoDisponible(
+    datosNegocio: Record<string, any>,
+  ): void {
+    if (datosNegocio.visible !== true || datosNegocio.activo === false) {
+      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+    }
+  }
+
+  /**
    * Lista los servicios activos de un negocio visible (GET /negocios/:id/servicios).
-   * Solo responde si el negocio existe y tiene visible == true (RN-11).
+   * Solo responde si el negocio existe, está activo y tiene visible == true (RN-08, RN-11).
    * Los servicios inactivos nunca se devuelven (RN-16, RN-21).
    * Devuelve los servicios ordenados alfabéticamente por nombre (A-Z).
    */
@@ -614,9 +627,11 @@ export class NegociosService {
     const db = this.firebase.firestore();
 
     const negocioDoc = await db.collection('negocios').doc(negocioId).get();
-    if (!negocioDoc.exists || negocioDoc.data()?.visible !== true) {
+    if (!negocioDoc.exists) {
       throw new NotFoundException('Negocio no encontrado o no está disponible.');
     }
+
+    this.validarNegocioPublicoDisponible(negocioDoc.data() ?? {});
 
     const snapshot = await db
       .collection('negocios')
@@ -646,7 +661,7 @@ export class NegociosService {
 
   /**
    * Obtiene el detalle con descripción de un servicio activo de un negocio visible (GET /negocios/:id/servicios/:servicioId).
-   * Solo responde si el negocio existe y es visible (RN-11).
+   * Solo responde si el negocio existe, está activo y es visible (RN-08, RN-11).
    * Si el negocio no es visible, o el servicio no existe o está inactivo (activo !== true), responde 404 (RN-16, RN-21).
    */
   async obtenerDetalleServicioPublico(
@@ -656,9 +671,11 @@ export class NegociosService {
     const db = this.firebase.firestore();
 
     const negocioDoc = await db.collection('negocios').doc(negocioId).get();
-    if (!negocioDoc.exists || negocioDoc.data()?.visible !== true) {
+    if (!negocioDoc.exists) {
       throw new NotFoundException('Negocio no encontrado o no está disponible.');
     }
+
+    this.validarNegocioPublicoDisponible(negocioDoc.data() ?? {});
 
     const servicioDoc = await db
       .collection('negocios')

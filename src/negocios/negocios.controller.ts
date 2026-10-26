@@ -184,7 +184,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Listar los servicios activos de un negocio visible',
     description:
-      'Devuelve la lista de servicios activos de un negocio visible, ordenados alfabéticamente por nombre (RN-11, RN-16, RN-21). Si el negocio no existe o no es visible, responde 404.',
+      'Devuelve la lista de servicios activos de un negocio visible y activo, ordenados alfabéticamente por nombre (RN-08, RN-11, RN-16, RN-21). Si el negocio no existe, está desactivado o no es visible, responde 404.',
   })
   @ApiParam({
     name: 'id',
@@ -196,7 +196,8 @@ export class NegociosController {
     type: [RespuestaServicioPublicoDto],
   })
   @ApiNotFoundResponse({
-    description: '404: El negocio no existe o no es visible (RN-11).',
+    description:
+      '404: El negocio no existe, está desactivado o no es visible (RN-08, RN-11).',
   })
   async listarServiciosPublicos(
     @Param('id') id: string,
@@ -209,7 +210,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Consultar el detalle de un servicio activo de un negocio visible',
     description:
-      'Devuelve el detalle con descripción de un servicio activo de un negocio visible (RN-11, RN-16, RN-18, RN-21). Si el negocio no es visible, o el servicio no existe o está inactivo, responde 404.',
+      'Devuelve el detalle con descripción de un servicio activo de un negocio visible y activo (RN-08, RN-11, RN-16, RN-18, RN-21). Si el negocio no existe, está desactivado o no es visible, o el servicio no existe o está inactivo, responde 404.',
   })
   @ApiParam({
     name: 'id',
@@ -227,7 +228,7 @@ export class NegociosController {
   })
   @ApiNotFoundResponse({
     description:
-      '404: El negocio no existe o no es visible, o el servicio no existe o está inactivo (RN-11, RN-16, RN-21).',
+      '404: El negocio no existe, está desactivado o no es visible, o el servicio no existe o está inactivo (RN-08, RN-11, RN-16, RN-21).',
   })
   async obtenerDetalleServicioPublico(
     @Param('id') id: string,

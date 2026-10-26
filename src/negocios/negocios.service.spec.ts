@@ -1652,6 +1652,34 @@ describe('NegociosService', () => {
         servicio.listarServiciosPublicos('negocio-oculto'),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it('lanza 404 NotFoundException si el negocio está desactivado aunque visible sea true (RN-08)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-inactivo',
+        data: () => ({
+          nombre: 'Negocio Inactivo',
+          visible: true,
+          activo: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.listarServiciosPublicos('negocio-inactivo'),
+      ).rejects.toThrow(NotFoundException);
+    });
   });
 
   describe('obtenerDetalleServicioPublico (MVP-16, Issue #45)', () => {
@@ -1765,6 +1793,34 @@ describe('NegociosService', () => {
 
       await expect(
         servicio.obtenerDetalleServicioPublico('negocio-no-visible', 'srv-1'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lanza 404 NotFoundException si el negocio está desactivado aunque visible sea true (RN-08)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        id: 'negocio-inactivo',
+        data: () => ({
+          nombre: 'Negocio Inactivo',
+          visible: true,
+          activo: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn().mockReturnValue({
+          doc: vi.fn().mockReturnValue({
+            get: vi.fn().mockResolvedValue(mockNegocioDoc),
+          }),
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.obtenerDetalleServicioPublico('negocio-inactivo', 'srv-1'),
       ).rejects.toThrow(NotFoundException);
     });
 
