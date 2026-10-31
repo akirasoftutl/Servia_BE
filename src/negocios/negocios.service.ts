@@ -25,6 +25,12 @@ import type {
   RespuestaDetalleServicioPublicoDto,
   RespuestaServicioPublicoDto,
 } from './dto/respuesta-servicio-publico.dto.js';
+import {
+  calcularPeriodoBloqueoUtc,
+  fechaAUtcDate,
+} from './bloqueos-tiempo.util.js';
+import type { CrearBloqueoDto } from './dto/crear-bloqueo.dto.js';
+import type { RespuestaBloqueoDto } from './dto/respuesta-bloqueo.dto.js';
 
 export const CAMPOS_PERFIL_COMPLETO = [
   'nombre',
@@ -700,6 +706,184 @@ export class NegociosService {
       precio: Number(data.precio ?? 0),
       duracionMin: Number(data.duracionMin ?? 0),
     };
+  }
+
+  /**
+   * Crea un bloqueo de fecha u horario para el negocio propio (POST /negocios/mio/bloqueos).
+   * Tres formas: fecha completa, rango de fechas u horas dentro de un día (RN-32).
+   * Convierte la hora local del negocio (zonaHoraria) a UTC (RN-33, RN-34).
+   * Valida que no se traslape con reservas activas (pendientes o confirmadas) (409).
+   */
+  async crearBloqueo(
+    usuario: UsuarioAutenticado | undefined,
+    dto: CrearBloqueoDto,
+    fechaReferencia?: Date,
+  ): Promise<RespuestaBloqueoDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const negocioDoc = await db.collection('negocios').doc(uid).get();
+    const datosNegocio = negocioDoc.exists ? (negocioDoc.data() ?? {}) : {};
+
+    this.validarNegocioActivo(
+      datosNegocio,
+      'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+    );
+
+    const zonaHoraria =
+      (datosNegocio.zonaHoraria as string | undefined) ?? 'America/Mexico_City';
+
+    const { inicioUtc, finUtc, motivo } = calcularPeriodoBloqueoUtc(
+      dto,
+      zonaHoraria,
+      fechaReferencia,
+    );
+
+    // Búsqueda de reservas activas (pendiente o confirmada) que se traslapen
+    // Condición de traslape: reserva.inicio < bloqueo.fin && reserva.fin > bloqueo.inicio
+    const reservasSnapshot = await db
+      .collection('reservas')
+      .where('negocioId', '==', uid)
+      .where('estado', 'in', ['pendiente', 'confirmada'])
+      .get();
+
+    const reservasTraslapadas = reservasSnapshot.docs
+      .map((doc) => {
+        const d = doc.data();
+        const rInicio = fechaAUtcDate(d.inicio);
+        const rFin = fechaAUtcDate(d.fin);
+        return {
+          id: doc.id,
+          folio: (d.folio as string) ?? '',
+          inicio: rInicio.toISOString(),
+          fin: rFin.toISOString(),
+          servicio: {
+            nombre: (d.servicio?.nombre as string) ?? '',
+          },
+          estado: (d.estado as string) ?? '',
+          _rInicio: rInicio,
+          _rFin: rFin,
+        };
+      })
+      .filter((r) => r._rInicio < finUtc && r._rFin > inicioUtc)
+      .map(({ _rInicio, _rFin, ...resto }) => resto);
+
+    if (reservasTraslapadas.length > 0) {
+      throw new ConflictException({
+        statusCode: 409,
+        message:
+          'No se puede crear el bloqueo porque existen reservas activas en el período seleccionado.',
+        reservas: reservasTraslapadas,
+      });
+    }
+
+    const bloqueosColRef = db
+      .collection('negocios')
+      .doc(uid)
+      .collection('bloqueos');
+    const nuevoBloqueoRef = bloqueosColRef.doc();
+
+    await nuevoBloqueoRef.set({
+      inicio: Timestamp.fromDate(inicioUtc),
+      fin: Timestamp.fromDate(finUtc),
+      motivo,
+      activo: true,
+      creadoEn: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      id: nuevoBloqueoRef.id,
+      inicio: inicioUtc.toISOString(),
+      fin: finUtc.toISOString(),
+      motivo,
+    };
+  }
+
+  /**
+   * Lista los bloqueos activos que todavía no terminan del negocio propio (GET /negocios/mio/bloqueos).
+   * Ordenados cronológicamente por inicio.
+   */
+  async listarMisBloqueos(
+    usuario: UsuarioAutenticado | undefined,
+    fechaReferencia?: Date,
+  ): Promise<RespuestaBloqueoDto[]> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const snapshot = await db
+      .collection('negocios')
+      .doc(uid)
+      .collection('bloqueos')
+      .where('activo', '==', true)
+      .get();
+
+    const ahora = fechaReferencia ?? new Date();
+    const items: RespuestaBloqueoDto[] = [];
+
+    for (const doc of snapshot.docs) {
+      const d = doc.data();
+      const finDate = fechaAUtcDate(d.fin);
+      if (finDate.getTime() > ahora.getTime()) {
+        items.push({
+          id: doc.id,
+          inicio: fechaAUtcDate(d.inicio).toISOString(),
+          fin: finDate.toISOString(),
+          motivo: (d.motivo as string | null) ?? null,
+        });
+      }
+    }
+
+    items.sort(
+      (a, b) => new Date(a.inicio).getTime() - new Date(b.inicio).getTime(),
+    );
+
+    return items;
+  }
+
+  /**
+   * Quita un bloqueo del negocio propio (DELETE /negocios/mio/bloqueos/:id).
+   * Marca activo: false y actualizadoEn. Responde 204.
+   * Si no existe o no pertenece al negocio del token, responde 404.
+   */
+  async quitarBloqueo(
+    usuario: UsuarioAutenticado | undefined,
+    bloqueoId: string,
+  ): Promise<void> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const docNegocio = await db.collection('negocios').doc(uid).get();
+    if (docNegocio.exists) {
+      this.validarNegocioActivo(
+        docNegocio.data() ?? {},
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+    }
+
+    const bloqueoRef = db
+      .collection('negocios')
+      .doc(uid)
+      .collection('bloqueos')
+      .doc(bloqueoId);
+
+    const snap = await bloqueoRef.get();
+    if (!snap.exists) {
+      throw new NotFoundException(
+        'El bloqueo no existe en el negocio autenticado.',
+      );
+    }
+
+    const data = snap.data() ?? {};
+    if (data.activo === false) {
+      throw new NotFoundException(
+        'El bloqueo no existe o ya ha sido quitado previamente.',
+      );
+    }
+
+    await bloqueoRef.update({
+      activo: false,
+      actualizadoEn: FieldValue.serverTimestamp(),
+    });
   }
 
   /**
