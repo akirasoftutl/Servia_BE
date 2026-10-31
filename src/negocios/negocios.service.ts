@@ -25,6 +25,8 @@ import type {
   RespuestaDetalleServicioPublicoDto,
   RespuestaServicioPublicoDto,
 } from './dto/respuesta-servicio-publico.dto.js';
+import type { ActualizarRecepcionReservasDto } from './dto/actualizar-recepcion-reservas.dto.js';
+import type { RespuestaRecepcionReservasDto } from './dto/respuesta-recepcion-reservas.dto.js';
 
 export const CAMPOS_PERFIL_COMPLETO = [
   'nombre',
@@ -699,6 +701,44 @@ export class NegociosService {
       descripcion: (data.descripcion as string | undefined) ?? '',
       precio: Number(data.precio ?? 0),
       duracionMin: Number(data.duracionMin ?? 0),
+    };
+  }
+
+  /**
+   * Pausa o reanuda la recepción de reservas para el negocio propio (PATCH /negocios/mio/recepcion-reservas).
+   * Solo modifica aceptaReservas y actualizadoEn en negocios/{uid} (RN-13).
+   * No altera visible, serviciosActivos ni ningún documento de reservas.
+   */
+  async actualizarRecepcionReservas(
+    usuario: UsuarioAutenticado | undefined,
+    dto: ActualizarRecepcionReservasDto,
+  ): Promise<RespuestaRecepcionReservasDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const docRef = db.collection('negocios').doc(uid);
+    const snapshot = await docRef.get();
+
+    if (snapshot.exists) {
+      this.validarNegocioActivo(
+        snapshot.data() ?? {},
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+      await docRef.update({
+        aceptaReservas: dto.aceptaReservas,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
+    } else {
+      await docRef.set({
+        uidDueno: uid,
+        aceptaReservas: dto.aceptaReservas,
+        creadoEn: FieldValue.serverTimestamp(),
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
+    }
+
+    return {
+      aceptaReservas: dto.aceptaReservas,
     };
   }
 

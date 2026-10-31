@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Param,
   Put,
@@ -35,6 +36,8 @@ import {
   RespuestaDetalleServicioPublicoDto,
   RespuestaServicioPublicoDto,
 } from './dto/respuesta-servicio-publico.dto.js';
+import { ActualizarRecepcionReservasDto } from './dto/actualizar-recepcion-reservas.dto.js';
+import { RespuestaRecepcionReservasDto } from './dto/respuesta-recepcion-reservas.dto.js';
 import { NegociosService } from './negocios.service.js';
 
 @ApiTags('negocios')
@@ -152,6 +155,34 @@ export class NegociosController {
     @Query() filtro: FiltroServiciosDto,
   ): Promise<RespuestaServicioDto[]> {
     return this.negociosService.listarMisServicios(usuario, filtro);
+  }
+
+  @Patch('mio/recepcion-reservas')
+  @ApiOperation({
+    summary: 'Pausar o reanudar la recepción de reservas (MVP-12)',
+    description:
+      'Actualiza el campo aceptaReservas del negocio para pausar o reanudar nuevas solicitudes de reserva sin afectar su visibilidad en el catálogo (RN-13, RN-14).',
+  })
+  @ApiOkResponse({
+    description: 'Estado de recepción de reservas actualizado exitosamente.',
+    type: RespuestaRecepcionReservasDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: El campo aceptaReservas es obligatorio y debe ser un valor booleano.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  async actualizarRecepcionReservas(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: ActualizarRecepcionReservasDto,
+  ): Promise<RespuestaRecepcionReservasDto> {
+    return this.negociosService.actualizarRecepcionReservas(usuario, dto);
   }
 
   @Publico()
