@@ -1,0 +1,446 @@
+import {
+  BadRequestException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import type {
+  DocumentSnapshot,
+  Query,
+  QueryDocumentSnapshot,
+} from 'firebase-admin/firestore';
+import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
+import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import {
+  ESTADOS_RESERVA,
+  type EstadoReserva,
+  type ListarReservasNegocioDto,
+} from './dto/listar-reservas-negocio.dto.js';
+import type {
+  ClienteReservaDto,
+  ReservaNegocioDto,
+  RespuestaReservasNegocioDto,
+  ServicioReservaDto,
+} from './dto/respuesta-reserva-negocio.dto.js';
+import {
+  esFechaCalendario,
+  fechaAUtc,
+  inicioDiaUtc,
+  normalizarZonaHoraria,
+  sumarDias,
+} from './fechas-reserva.util.js';
+
+const ESTADOS_NO_PENDIENTES: EstadoReserva[] = [
+  'confirmada',
+  'rechazada',
+  'rechazada_vencimiento',
+  'cancelada',
+  'completada',
+];
+
+const ROL_PENDIENTE = 'pendiente';
+const ROL_VENCIDA = 'rechazada_vencimiento';
+
+interface RangoConsulta {
+  desde?: Date;
+  hastaExclusivo?: Date;
+}
+
+interface Pagina {
+  documentos: QueryDocumentSnapshot[];
+  siguiente: string | null;
+}
+
+type FiltroEfectivo = (documento: QueryDocumentSnapshot) => boolean;
+
+/**
+ * Consulta las reservas del negocio autenticado (MVP-22).
+ *
+ * - Solo lee reservas con `negocioId` igual al uid del token (RN-46).
+ * - Sin estado devuelve primero las Pendientes y luego el resto.
+ * - Una Pendiente con `venceEn` vencido se devuelve como `rechazada_vencimiento`.
+ */
+@Injectable()
+export class ReservasNegocioService {
+  constructor(private readonly firebase: FirebaseService) {}
+
+  async listar(
+    usuario: UsuarioAutenticado | undefined,
+    filtro: ListarReservasNegocioDto,
+  ): Promise<RespuestaReservasNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    const ahora = new Date();
+    const rango = await this.resolverRango(negocioId, filtro);
+    let pagina: Pagina;
+
+    if (filtro.vista === 'proximas') {
+      if (filtro.estado !== undefined && filtro.estado !== 'confirmada') {
+        throw new BadRequestException(
+          'La vista de próximas solo admite el estado confirmada.',
+        );
+      }
+      // Próximas siempre empieza en el instante actual, aunque desde sea anterior.
+      const desde = rango.desde && rango.desde > ahora ? rango.desde : ahora;
+      pagina = await this.leerSimple(
+        negocioId,
+        ['confirmada'],
+        { desde, hastaExclusivo: rango.hastaExclusivo },
+        filtro,
+        ahora,
+      );
+    } else if (filtro.estado !== undefined) {
+      pagina = await this.leerPorEstado(
+        negocioId,
+        filtro.estado,
+        rango,
+        filtro,
+        ahora,
+      );
+    } else {
+      pagina = await this.leerPorDefecto(negocioId, rango, filtro);
+    }
+
+    return this.construirRespuesta(pagina, ahora);
+  }
+
+  private async leerSimple(
+    negocioId: string,
+    estados: EstadoReserva[],
+    rango: RangoConsulta,
+    filtro: ListarReservasNegocioDto,
+    ahora: Date,
+    estadoBuscado?: EstadoReserva,
+  ): Promise<Pagina> {
+    let consulta = this.consulta(negocioId, estados, rango);
+    const cursor = await this.obtenerCursor(negocioId, filtro.cursor);
+    if (cursor) {
+      consulta = consulta.startAfter(cursor);
+    }
+
+    const filtroEfectivo =
+      estadoBuscado === ROL_PENDIENTE || estadoBuscado === ROL_VENCIDA
+        ? (documento: QueryDocumentSnapshot) =>
+            this.estadoEfectivo(documento.data(), ahora) === estadoBuscado
+        : undefined;
+
+    return this.leerPagina(consulta, filtro.limite, filtroEfectivo);
+  }
+
+  private async leerPorEstado(
+    negocioId: string,
+    estado: EstadoReserva,
+    rango: RangoConsulta,
+    filtro: ListarReservasNegocioDto,
+    ahora: Date,
+  ): Promise<Pagina> {
+    // Al filtrar por vencidas también se incluyen las Pendientes cuyo venceEn pasó.
+    const estados: EstadoReserva[] =
+      estado === ROL_VENCIDA ? [ROL_PENDIENTE, ROL_VENCIDA] : [estado];
+    return this.leerSimple(negocioId, estados, rango, filtro, ahora, estado);
+  }
+
+  private async leerPorDefecto(
+    negocioId: string,
+    rango: RangoConsulta,
+    filtro: ListarReservasNegocioDto,
+  ): Promise<Pagina> {
+    const cursor = await this.obtenerCursor(negocioId, filtro.cursor);
+    const documentos: QueryDocumentSnapshot[] = [];
+
+    // Las Pendientes siempre van antes que cualquier otro estado.
+    const fasePendiente =
+      cursor === null || cursor.data()?.estado === ROL_PENDIENTE;
+
+    if (fasePendiente) {
+      let consultaPendientes = this.consulta(negocioId, [ROL_PENDIENTE], rango);
+      if (cursor) {
+        consultaPendientes = consultaPendientes.startAfter(cursor);
+      }
+      const pendientes = await consultaPendientes
+        .limit(filtro.limite + 1)
+        .get();
+      documentos.push(...pendientes.docs);
+    }
+
+    if (documentos.length <= filtro.limite) {
+      const faltan = filtro.limite + 1 - documentos.length;
+      let consultaResto = this.consulta(
+        negocioId,
+        ESTADOS_NO_PENDIENTES,
+        rango,
+      );
+      // El cursor solo aplica al resto cuando la página anterior terminó ahí.
+      if (!fasePendiente && cursor) {
+        consultaResto = consultaResto.startAfter(cursor);
+      }
+      const resto = await consultaResto.limit(faltan).get();
+      documentos.push(...resto.docs);
+    }
+
+    return this.paginar(documentos, filtro.limite);
+  }
+
+  private consulta(
+    negocioId: string,
+    estados: EstadoReserva[],
+    rango: RangoConsulta,
+  ): Query {
+    const reservas = this.firebase.firestore().collection('reservas');
+    // RN-46: solo reservas del negocio del token.
+    let consulta: Query = reservas.where('negocioId', '==', negocioId);
+
+    consulta =
+      estados.length === 1
+        ? consulta.where('estado', '==', estados[0])
+        : consulta.where('estado', 'in', estados);
+
+    if (rango.desde) {
+      consulta = consulta.where('inicio', '>=', rango.desde);
+    }
+    if (rango.hastaExclusivo) {
+      consulta = consulta.where('inicio', '<', rango.hastaExclusivo);
+    }
+
+    return consulta.orderBy('inicio', 'asc');
+  }
+
+  private async leerPagina(
+    consulta: Query,
+    limite: number,
+    filtroEfectivo?: FiltroEfectivo,
+  ): Promise<Pagina> {
+    if (!filtroEfectivo) {
+      const snapshot = await consulta.limit(limite + 1).get();
+      return this.paginar(snapshot.docs, limite);
+    }
+
+    const documentos: QueryDocumentSnapshot[] = [];
+    let actual = consulta;
+
+    while (documentos.length <= limite) {
+      const faltan = limite + 1 - documentos.length;
+      const snapshot = await actual.limit(faltan).get();
+
+      for (const documento of snapshot.docs) {
+        if (filtroEfectivo(documento)) {
+          documentos.push(documento);
+        }
+        if (documentos.length > limite) {
+          break;
+        }
+      }
+
+      if (
+        documentos.length > limite ||
+        snapshot.docs.length < faltan ||
+        snapshot.docs.length === 0
+      ) {
+        break;
+      }
+
+      actual = actual.startAfter(snapshot.docs[snapshot.docs.length - 1]);
+    }
+
+    return this.paginar(documentos, limite);
+  }
+
+  private paginar(documentos: QueryDocumentSnapshot[], limite: number): Pagina {
+    const pagina = documentos.slice(0, limite);
+    return {
+      documentos: pagina,
+      siguiente:
+        documentos.length > limite && pagina.length > 0
+          ? pagina[pagina.length - 1].id
+          : null,
+    };
+  }
+
+  private async obtenerCursor(
+    negocioId: string,
+    cursor?: string,
+  ): Promise<DocumentSnapshot | null> {
+    if (cursor === undefined) {
+      return null;
+    }
+
+    const snapshot = await this.firebase
+      .firestore()
+      .collection('reservas')
+      .doc(cursor)
+      .get();
+
+    if (!snapshot.exists || snapshot.data()?.negocioId !== negocioId) {
+      throw new BadRequestException(
+        'El cursor no corresponde a una reserva del negocio.',
+      );
+    }
+
+    return snapshot;
+  }
+
+  private async resolverRango(
+    negocioId: string,
+    filtro: ListarReservasNegocioDto,
+  ): Promise<RangoConsulta> {
+    if (filtro.desde === undefined && filtro.hasta === undefined) {
+      return {};
+    }
+
+    if (filtro.desde !== undefined && !esFechaCalendario(filtro.desde)) {
+      throw new BadRequestException(
+        'La fecha desde no es una fecha válida (AAAA-MM-DD).',
+      );
+    }
+    if (filtro.hasta !== undefined && !esFechaCalendario(filtro.hasta)) {
+      throw new BadRequestException(
+        'La fecha hasta no es una fecha válida (AAAA-MM-DD).',
+      );
+    }
+    if (
+      filtro.desde !== undefined &&
+      filtro.hasta !== undefined &&
+      filtro.hasta < filtro.desde
+    ) {
+      throw new BadRequestException(
+        'La fecha hasta no puede ser anterior a la fecha desde.',
+      );
+    }
+
+    const zonaHoraria = await this.zonaHorariaDelNegocio(negocioId);
+
+    return {
+      desde:
+        filtro.desde !== undefined
+          ? inicioDiaUtc(filtro.desde, zonaHoraria)
+          : undefined,
+      hastaExclusivo:
+        filtro.hasta !== undefined
+          ? inicioDiaUtc(sumarDias(filtro.hasta, 1), zonaHoraria)
+          : undefined,
+    };
+  }
+
+  private async zonaHorariaDelNegocio(negocioId: string): Promise<string> {
+    const negocio = await this.firebase
+      .firestore()
+      .collection('negocios')
+      .doc(negocioId)
+      .get();
+    return normalizarZonaHoraria(negocio.data()?.zonaHoraria);
+  }
+
+  private async construirRespuesta(
+    pagina: Pagina,
+    ahora: Date,
+  ): Promise<RespuestaReservasNegocioDto> {
+    const clientes = await this.cargarClientes(pagina.documentos);
+    return {
+      items: pagina.documentos.map((documento) =>
+        this.aReserva(documento, ahora, clientes),
+      ),
+      siguiente: pagina.siguiente,
+    };
+  }
+
+  private async cargarClientes(
+    documentos: QueryDocumentSnapshot[],
+  ): Promise<Map<string, ClienteReservaDto>> {
+    const ids = [
+      ...new Set(
+        documentos
+          .map((documento) => documento.data()?.clienteUid)
+          .filter(
+            (id): id is string => typeof id === 'string' && id.length > 0,
+          ),
+      ),
+    ];
+
+    const usuarios = this.firebase.firestore().collection('usuarios');
+    const entradas = await Promise.all(
+      ids.map(async (id) => {
+        const snapshot = await usuarios.doc(id).get();
+        const datos = snapshot.exists ? (snapshot.data() ?? {}) : {};
+        return [
+          id,
+          {
+            nombre: typeof datos.nombre === 'string' ? datos.nombre : '',
+            telefono:
+              typeof datos.telefono === 'string' ? datos.telefono : null,
+          },
+        ] as const;
+      }),
+    );
+
+    return new Map(entradas);
+  }
+
+  private aReserva(
+    documento: QueryDocumentSnapshot,
+    ahora: Date,
+    clientes: Map<string, ClienteReservaDto>,
+  ): ReservaNegocioDto {
+    const datos = documento.data() ?? {};
+    const estadoAlmacenado =
+      typeof datos.estado === 'string' ? datos.estado : '';
+    const venceEn = fechaAUtc(datos.venceEn);
+    const estado = this.estadoEfectivo(datos, ahora);
+
+    const servicio = this.servicioDe(datos.servicio);
+    const clienteUid =
+      typeof datos.clienteUid === 'string' ? datos.clienteUid : '';
+
+    return {
+      id: documento.id,
+      folio: typeof datos.folio === 'string' ? datos.folio : '',
+      estado,
+      inicio: fechaAUtc(datos.inicio)?.toISOString() ?? '',
+      fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+      servicio,
+      cliente: clientes.get(clienteUid) ?? { nombre: '', telefono: null },
+      venceEn: venceEn?.toISOString() ?? null,
+      segundosRestantes:
+        estado === ROL_PENDIENTE && venceEn
+          ? Math.max(0, Math.ceil((venceEn.getTime() - ahora.getTime()) / 1000))
+          : estado === ROL_VENCIDA && estadoAlmacenado === ROL_PENDIENTE
+            ? 0
+            : null,
+    };
+  }
+
+  private estadoEfectivo(datos: unknown, ahora: Date): EstadoReserva {
+    const reserva =
+      typeof datos === 'object' && datos !== null
+        ? (datos as Record<string, unknown>)
+        : {};
+    const estado = reserva.estado;
+
+    if (estado === ROL_PENDIENTE) {
+      const venceEn = fechaAUtc(reserva.venceEn);
+      if (venceEn && venceEn.getTime() <= ahora.getTime()) {
+        return ROL_VENCIDA;
+      }
+      return ROL_PENDIENTE;
+    }
+
+    return ESTADOS_RESERVA.includes(estado as EstadoReserva)
+      ? (estado as EstadoReserva)
+      : ROL_PENDIENTE;
+  }
+
+  private servicioDe(valor: unknown): ServicioReservaDto {
+    const servicio =
+      typeof valor === 'object' && valor !== null
+        ? (valor as Record<string, unknown>)
+        : {};
+    return {
+      id: typeof servicio.id === 'string' ? servicio.id : '',
+      nombre: typeof servicio.nombre === 'string' ? servicio.nombre : '',
+      precio: typeof servicio.precio === 'number' ? servicio.precio : null,
+      duracionMin:
+        typeof servicio.duracionMin === 'number' ? servicio.duracionMin : null,
+    };
+  }
+}

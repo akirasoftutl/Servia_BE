@@ -7,6 +7,7 @@ import { TipoCuentaGuard } from './comun/auth/tipo-cuenta.guard.js';
 import { ComunModule } from './comun/comun.module.js';
 import configuracion from './configuracion.js';
 import { NegociosModule } from './negocios/negocios.module.js';
+import { ReservasModule } from './reservas/reservas.module.js';
 import { SaludModule } from './salud/salud.module.js';
 import { UsuariosModule } from './usuarios/usuarios.module.js';
 
@@ -18,6 +19,7 @@ import { UsuariosModule } from './usuarios/usuarios.module.js';
     AuthModule,
     UsuariosModule,
     NegociosModule,
+    ReservasModule,
   ],
   // Todas las rutas piden un token de Firebase, salvo las marcadas con @Publico().
   // El guard de tipo corre después del de Firebase para ver el usuario ya validado.
