@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -15,6 +16,7 @@ import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiParam,
@@ -35,6 +37,9 @@ import {
   RespuestaDetalleServicioPublicoDto,
   RespuestaServicioPublicoDto,
 } from './dto/respuesta-servicio-publico.dto.js';
+import { CrearBloqueoDto } from './dto/crear-bloqueo.dto.js';
+import { RespuestaBloqueoDto } from './dto/respuesta-bloqueo.dto.js';
+import { RespuestaConflictoBloqueoDto } from './dto/respuesta-conflicto-bloqueo.dto.js';
 import { NegociosService } from './negocios.service.js';
 
 @ApiTags('negocios')
@@ -152,6 +157,93 @@ export class NegociosController {
     @Query() filtro: FiltroServiciosDto,
   ): Promise<RespuestaServicioDto[]> {
     return this.negociosService.listarMisServicios(usuario, filtro);
+  }
+
+  @Post('mio/bloqueos')
+  @ApiOperation({
+    summary: 'Crear un bloqueo de fecha u horario (MVP-11)',
+    description:
+      'Bloquea una fecha completa, un rango de fechas o un intervalo de horas dentro de un día para no recibir reservas (RN-32, RN-33, RN-34). Convierte el horario local (zonaHoraria) a UTC. Si hay reservas pendientes o confirmadas que se traslapen, responde 409 y no crea el bloqueo.',
+  })
+  @ApiCreatedResponse({
+    description: 'Bloqueo creado exitosamente.',
+    type: RespuestaBloqueoDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Parámetros inválidos, fechaFin anterior a fechaInicio, horas incompletas o invertidas, horas en más de una fecha, o el período termina en el pasado.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: El período solicitado se traslapa con reservas activas (pendientes o confirmadas).',
+    type: RespuestaConflictoBloqueoDto,
+  })
+  async crearBloqueo(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: CrearBloqueoDto,
+  ): Promise<RespuestaBloqueoDto> {
+    return this.negociosService.crearBloqueo(usuario, dto);
+  }
+
+  @Get('mio/bloqueos')
+  @ApiOperation({
+    summary: 'Listar bloqueos activos vigentes del negocio propio (MVP-11)',
+    description:
+      'Devuelve los bloqueos activos que todavía no terminan, ordenados cronológicamente por inicio.',
+  })
+  @ApiOkResponse({
+    description: 'Lista de bloqueos activos obtenida exitosamente.',
+    type: [RespuestaBloqueoDto],
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async listarMisBloqueos(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+  ): Promise<RespuestaBloqueoDto[]> {
+    return this.negociosService.listarMisBloqueos(usuario);
+  }
+
+  @Delete('mio/bloqueos/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Quitar un bloqueo del negocio propio (MVP-11)',
+    description:
+      'Desactiva el bloqueo indicado (activo: false, actualizadoEn: serverTimestamp). Si no existe en el negocio del token responde 404.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador del bloqueo en Firestore',
+    example: 'blk_123456789',
+  })
+  @ApiNoContentResponse({
+    description: 'Bloqueo quitado exitosamente (204 No Content).',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiNotFoundResponse({
+    description: '404: El bloqueo no existe en el negocio autenticado.',
+  })
+  async quitarBloqueo(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+  ): Promise<void> {
+    return this.negociosService.quitarBloqueo(usuario, id);
   }
 
   @Publico()
