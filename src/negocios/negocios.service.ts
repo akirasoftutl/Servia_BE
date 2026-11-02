@@ -1096,8 +1096,8 @@ export class NegociosService {
 
   /**
    * Consulta el perfil público de un negocio visible (GET /negocios/:id).
-   * Solo responde para negocios con visible == true (RN-11).
-   * Si el negocio no existe o no es visible, responde 404.
+   * Solo responde para negocios visibles y activos (RN-08, RN-11, RN-14).
+   * Si el negocio no existe, no es visible o está desactivado, responde 404.
    * Devuelve datos generales, estado de aceptaReservas (MVP-13) y horario semanal (MVP-10).
    */
   async obtenerNegocioPublico(id: string): Promise<RespuestaNegocioPublicoDto> {
@@ -1113,11 +1113,7 @@ export class NegociosService {
 
     const datos = negocioDoc.data() ?? {};
 
-    if (datos.visible !== true) {
-      throw new NotFoundException(
-        'Negocio no encontrado o no está disponible.',
-      );
-    }
+    this.validarNegocioPublicoDisponible(datos);
 
     // Consultamos el horario semanal configurado en negocios/{id}/horario/semana (MVP-10)
     const horarioDoc = await db
