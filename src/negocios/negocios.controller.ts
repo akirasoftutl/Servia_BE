@@ -5,9 +5,11 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  Post,
   Param,
+  Patch,
   Put,
+  Res,
+  Post,
   Query,
 } from '@nestjs/common';
 import {
@@ -25,6 +27,7 @@ import {
   ApiUnauthorizedResponse,
   getSchemaPath,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 import {
   Publico,
   SoloNegocio,
@@ -32,6 +35,9 @@ import {
 } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
+import { ActualizarServicioDto } from './dto/actualizar-servicio.dto.js';
+import { CambiarEstadoServicioDto } from './dto/cambiar-estado-servicio.dto.js';
+import { RespuestaEstadoServicioDto } from './dto/respuesta-estado-servicio.dto.js';
 import { ActualizarHorarioDto } from './dto/actualizar-horario.dto.js';
 import { ConfirmarHorarioQueryDto } from './dto/confirmar-horario-query.dto.js';
 import { CrearServicioDto } from './dto/crear-servicio.dto.js';
@@ -51,6 +57,8 @@ import {
   RespuestaServicioPublicoDto,
 } from './dto/respuesta-servicio-publico.dto.js';
 import { DisponibilidadService } from './disponibilidad.service.js';
+import { ActualizarRecepcionReservasDto } from './dto/actualizar-recepcion-reservas.dto.js';
+import { RespuestaRecepcionReservasDto } from './dto/respuesta-recepcion-reservas.dto.js';
 import { CrearBloqueoDto } from './dto/crear-bloqueo.dto.js';
 import { RespuestaBloqueoDto } from './dto/respuesta-bloqueo.dto.js';
 import { RespuestaConflictoBloqueoDto } from './dto/respuesta-conflicto-bloqueo.dto.js';
@@ -117,6 +125,142 @@ export class NegociosController {
     return this.negociosService.actualizarPerfilMio(usuario, dto);
   }
 
+  @Get('mio/servicios/:id')
+  @SoloNegocio()
+  @ApiOperation({
+    summary: 'Consultar un servicio del negocio propio',
+    description:
+      'Devuelve los datos de un servicio específico del negocio del token para llenar el formulario de edición (RN-06, RN-07, RN-15).',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'ID del documento del servicio en la subcolección',
+    example: 'srv_123abc',
+  })
+  @ApiOkResponse({
+    description: 'Servicio obtenido exitosamente.',
+    type: RespuestaServicioDto,
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: El servicio no existe o pertenece a otro negocio (RN-15).',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async obtenerServicioMio(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+  ): Promise<RespuestaServicioDto> {
+    return this.negociosService.obtenerServicioMio(usuario, id);
+  }
+
+  @Put('mio/servicios/:id')
+  @SoloNegocio()
+  @ApiOperation({
+    summary: 'Editar un servicio del negocio propio',
+    description:
+      'Edita nombre, descripción (RN-18), precio (RN-19) y duracionMin (RN-20). Si el servicio está activo y cambia el nombre, recalcula palabrasClave del negocio. No modifica reservas existentes (RN-22).',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'ID del documento del servicio',
+    example: 'srv_123abc',
+  })
+  @ApiOkResponse({
+    description: 'Servicio actualizado exitosamente.',
+    type: RespuestaServicioDto,
+  })
+  @ApiBadRequestResponse({
+    description: '400: Datos del servicio inválidos.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: El servicio no existe o pertenece a otro negocio (RN-15).',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async actualizarServicioMio(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+    @Body() dto: ActualizarServicioDto,
+  ): Promise<RespuestaServicioDto> {
+    return this.negociosService.actualizarServicioMio(usuario, id, dto);
+  }
+
+  @Patch('mio/servicios/:id/estado')
+  @SoloNegocio()
+  @ApiOperation({
+    summary: 'Activar o desactivar un servicio del negocio propio',
+    description:
+      'Activa o desactiva el servicio (RN-16, RN-21, RN-24). En la misma transacción actualiza serviciosActivos, visible y palabrasClave del negocio (RN-11). La respuesta incluye serviciosActivos y visible.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'ID del documento del servicio',
+    example: 'srv_123abc',
+  })
+  @ApiOkResponse({
+    description: 'Estado del servicio actualizado exitosamente.',
+    type: RespuestaEstadoServicioDto,
+  })
+  @ApiBadRequestResponse({
+    description: '400: El campo activo debe ser booleano.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: El servicio no existe o pertenece a otro negocio (RN-15).',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async cambiarEstadoServicio(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+    @Body() dto: CambiarEstadoServicioDto,
+  ): Promise<RespuestaEstadoServicioDto> {
+    return this.negociosService.cambiarEstadoServicio(usuario, id, dto);
+  }
+
+  @Delete('mio/servicios/:id')
+  @SoloNegocio()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Eliminar un servicio del negocio propio',
+    description:
+      'Elimina un servicio si nunca tuvo reservas (tuvoReservas: false, RN-23, D6). Si tuvo reservas, responde 409 y no borra nada. En la misma transacción actualiza serviciosActivos, visible y palabrasClave del negocio (RN-11). Incluye encabezados X-Servicios-Activos y X-Visible.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'ID del documento del servicio',
+    example: 'srv_123abc',
+  })
+  @ApiNoContentResponse({
+    description: '204: Servicio eliminado exitosamente.',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: Este servicio ya tuvo reservas. Desactívalo en lugar de eliminarlo (RN-23, D6).',
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: El servicio no existe o pertenece a otro negocio (RN-15).',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async eliminarServicio(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    const { serviciosActivos, visible } =
+      await this.negociosService.eliminarServicio(usuario, id);
+    res.setHeader('X-Servicios-Activos', String(serviciosActivos));
+    res.setHeader('X-Visible', String(visible));
+  }
+
   @Post('mio/servicios')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
@@ -175,6 +319,34 @@ export class NegociosController {
     @Query() filtro: FiltroServiciosDto,
   ): Promise<RespuestaServicioDto[]> {
     return this.negociosService.listarMisServicios(usuario, filtro);
+  }
+
+  @Patch('mio/recepcion-reservas')
+  @ApiOperation({
+    summary: 'Pausar o reanudar la recepción de reservas (MVP-12)',
+    description:
+      'Actualiza el campo aceptaReservas del negocio para pausar o reanudar nuevas solicitudes de reserva sin afectar su visibilidad en el catálogo (RN-13, RN-14).',
+  })
+  @ApiOkResponse({
+    description: 'Estado de recepción de reservas actualizado exitosamente.',
+    type: RespuestaRecepcionReservasDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: El campo aceptaReservas es obligatorio y debe ser un valor booleano.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  async actualizarRecepcionReservas(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: ActualizarRecepcionReservasDto,
+  ): Promise<RespuestaRecepcionReservasDto> {
+    return this.negociosService.actualizarRecepcionReservas(usuario, dto);
   }
 
   @Get('mio/horario')

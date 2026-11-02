@@ -9,7 +9,10 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
 
-  app.enableCors({ origin: config.get<string[]>('corsOrigenes') });
+  app.enableCors({
+    origin: config.get<string[]>('corsOrigenes'),
+    exposedHeaders: ['X-Servicios-Activos', 'X-Visible'],
+  });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
