@@ -11,7 +11,10 @@ import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import type { ActualizarHorarioDto } from './dto/actualizar-horario.dto.js';
 import type { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
+import type { ActualizarServicioDto } from './dto/actualizar-servicio.dto.js';
+import type { CambiarEstadoServicioDto } from './dto/cambiar-estado-servicio.dto.js';
 import type { CategoriaDto } from './dto/categoria.dto.js';
+import type { RespuestaEstadoServicioDto } from './dto/respuesta-estado-servicio.dto.js';
 import type { CrearServicioDto } from './dto/crear-servicio.dto.js';
 import type { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
 import type { RespuestaHorarioDto } from './dto/respuesta-horario.dto.js';
@@ -122,7 +125,7 @@ export function evaluarPerfilCompleto(datos: Record<string, any>): {
 /**
  * Función común para sincronizar los metadatos de búsqueda y visibilidad del negocio:
  * serviciosActivos, visible y palabrasClave.
- * Usada al crear un servicio (MVP-07), al editar/desactivar servicios (MVP-09)
+ * Usada al crear un servicio (MVP-07), al editar/desactivar/eliminar servicios (MVP-09)
  * y al editar el perfil del negocio (MVP-06).
  */
 export function recalcularMetadatosNegocio(params: {
@@ -345,6 +348,329 @@ export class NegociosService {
       camposFaltantes,
       snapshot.data()?.creadoEn,
     );
+  }
+
+  /**
+   * Consulta un servicio individual del negocio propio (GET /negocios/mio/servicios/:id).
+   * Devuelve los datos para el formulario de edición (RN-06, RN-07, RN-15).
+   * Si el servicio no existe o pertenece a otro negocio, responde 404.
+   */
+  async obtenerServicioMio(
+    usuario: UsuarioAutenticado | undefined,
+    servicioId: string,
+  ): Promise<RespuestaServicioDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const snapshot = await db
+      .collection('negocios')
+      .doc(uid)
+      .collection('servicios')
+      .doc(servicioId)
+      .get();
+
+    if (!snapshot.exists) {
+      throw new NotFoundException(
+        `El servicio con ID '${servicioId}' no existe en este negocio.`,
+      );
+    }
+
+    const data = snapshot.data() ?? {};
+    return {
+      id: snapshot.id,
+      nombre: data.nombre ?? '',
+      descripcion: data.descripcion ?? '',
+      precio: Number(data.precio ?? 0),
+      duracionMin: Number(data.duracionMin ?? 0),
+      activo: Boolean(data.activo ?? true),
+      tuvoReservas: Boolean(data.tuvoReservas ?? false),
+      creadoEn: this.formatearFechaIso(data.creadoEn),
+      actualizadoEn: this.formatearFechaIso(data.actualizadoEn),
+    };
+  }
+
+  /**
+   * Edita los datos de un servicio (PUT /negocios/mio/servicios/:id).
+   * Valida nombre, descripción (RN-18), precio (RN-19) y duracionMin (RN-20).
+   * Si el servicio está activo y cambia el nombre, recalcula palabrasClave del negocio.
+   * Las reservas existentes no se modifican (RN-22).
+   */
+  async actualizarServicioMio(
+    usuario: UsuarioAutenticado | undefined,
+    servicioId: string,
+    dto: ActualizarServicioDto,
+  ): Promise<RespuestaServicioDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const negocioRef = db.collection('negocios').doc(uid);
+    const servicioRef = negocioRef.collection('servicios').doc(servicioId);
+    const ahora = new Date();
+
+    return db.runTransaction(async (transaction) => {
+      const negocioSnap = await transaction.get(negocioRef);
+
+      if (!negocioSnap.exists) {
+        throw new NotFoundException('Perfil del negocio no encontrado.');
+      }
+
+      const negocioData = negocioSnap.data() ?? {};
+      this.validarNegocioActivo(
+        negocioData,
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+
+      const servicioSnap = await transaction.get(servicioRef);
+      if (!servicioSnap.exists) {
+        throw new NotFoundException(
+          `El servicio con ID '${servicioId}' no existe en este negocio.`,
+        );
+      }
+
+      const servicioData = servicioSnap.data() ?? {};
+
+      const nuevoNombre = dto.nombre.trim();
+      const nuevaDescripcion = dto.descripcion.trim();
+      const nuevoPrecio = Number(dto.precio);
+      const nuevaDuracion = Number(dto.duracionMin);
+      const estaActivo = Boolean(servicioData.activo ?? true);
+
+      // Si el servicio está activo y su nombre cambió, recalculamos palabrasClave del negocio
+      if (estaActivo) {
+        const serviciosSnapshot = await transaction.get(
+          negocioRef.collection('servicios').where('activo', '==', true),
+        );
+
+        const nombresServiciosActivos = serviciosSnapshot.docs
+          .map((doc) =>
+            doc.id === servicioId
+              ? nuevoNombre
+              : (doc.data().nombre as string | undefined),
+          )
+          .filter((n): n is string => Boolean(n && n.trim().length > 0));
+
+        const metadatos = recalcularMetadatosNegocio({
+          nombreNegocio: negocioData.nombre ?? '',
+          perfilCompleto: negocioData.perfilCompleto ?? false,
+          activo: negocioData.activo ?? true,
+          nombresServiciosActivos,
+        });
+
+        transaction.update(negocioRef, {
+          palabrasClave: metadatos.palabrasClave,
+          actualizadoEn: FieldValue.serverTimestamp(),
+        });
+      }
+
+      transaction.update(servicioRef, {
+        nombre: nuevoNombre,
+        descripcion: nuevaDescripcion,
+        precio: nuevoPrecio,
+        duracionMin: nuevaDuracion,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        id: servicioId,
+        nombre: nuevoNombre,
+        descripcion: nuevaDescripcion,
+        precio: nuevoPrecio,
+        duracionMin: nuevaDuracion,
+        activo: estaActivo,
+        tuvoReservas: Boolean(servicioData.tuvoReservas ?? false),
+        creadoEn: this.formatearFechaIso(servicioData.creadoEn),
+        actualizadoEn: ahora.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Activa o desactiva un servicio (PATCH /negocios/mio/servicios/:id/estado).
+   * En la misma transacción actualiza serviciosActivos, visible y palabrasClave (RN-11, RN-16, RN-21, RN-24).
+   * Si no quedan servicios activos, serviciosActivos es 0 y visible es false.
+   */
+  async cambiarEstadoServicio(
+    usuario: UsuarioAutenticado | undefined,
+    servicioId: string,
+    dto: CambiarEstadoServicioDto,
+  ): Promise<RespuestaEstadoServicioDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const negocioRef = db.collection('negocios').doc(uid);
+    const servicioRef = negocioRef.collection('servicios').doc(servicioId);
+    const ahora = new Date();
+
+    return db.runTransaction(async (transaction) => {
+      const negocioSnap = await transaction.get(negocioRef);
+
+      if (!negocioSnap.exists) {
+        throw new NotFoundException('Perfil del negocio no encontrado.');
+      }
+
+      const negocioData = negocioSnap.data() ?? {};
+      this.validarNegocioActivo(
+        negocioData,
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+
+      const servicioSnap = await transaction.get(servicioRef);
+      if (!servicioSnap.exists) {
+        throw new NotFoundException(
+          `El servicio con ID '${servicioId}' no existe en este negocio.`,
+        );
+      }
+
+      const servicioData = servicioSnap.data() ?? {};
+      const nuevoActivo = Boolean(dto.activo);
+
+      // Obtenemos todos los servicios del negocio para calcular el nuevo conjunto de activos
+      const todosServiciosSnap = await transaction.get(
+        negocioRef.collection('servicios'),
+      );
+
+      const nombresServiciosActivos: string[] = [];
+      for (const doc of todosServiciosSnap.docs) {
+        const esElModificado = doc.id === servicioId;
+        const estadoFinal = esElModificado
+          ? nuevoActivo
+          : Boolean(doc.data().activo ?? true);
+
+        if (estadoFinal) {
+          const nombre = esElModificado
+            ? servicioData.nombre
+            : doc.data().nombre;
+          if (
+            nombre &&
+            typeof nombre === 'string' &&
+            nombre.trim().length > 0
+          ) {
+            nombresServiciosActivos.push(nombre.trim());
+          }
+        }
+      }
+
+      const metadatos = recalcularMetadatosNegocio({
+        nombreNegocio: negocioData.nombre ?? '',
+        perfilCompleto: negocioData.perfilCompleto ?? false,
+        activo: negocioData.activo ?? true,
+        nombresServiciosActivos,
+      });
+
+      transaction.update(servicioRef, {
+        activo: nuevoActivo,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
+
+      transaction.update(negocioRef, {
+        serviciosActivos: metadatos.serviciosActivos,
+        visible: metadatos.visible,
+        palabrasClave: metadatos.palabrasClave,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        id: servicioId,
+        nombre: servicioData.nombre ?? '',
+        descripcion: servicioData.descripcion ?? '',
+        precio: Number(servicioData.precio ?? 0),
+        duracionMin: Number(servicioData.duracionMin ?? 0),
+        activo: nuevoActivo,
+        tuvoReservas: Boolean(servicioData.tuvoReservas ?? false),
+        serviciosActivos: metadatos.serviciosActivos,
+        visible: metadatos.visible,
+        creadoEn: this.formatearFechaIso(servicioData.creadoEn),
+        actualizadoEn: ahora.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Elimina un servicio si nunca tuvo reservas (DELETE /negocios/mio/servicios/:id).
+   * Si tuvoReservas es true, responde 409 y no borra nada (RN-23, D6).
+   * En la misma transacción actualiza serviciosActivos, visible y palabrasClave (RN-11).
+   */
+  async eliminarServicio(
+    usuario: UsuarioAutenticado | undefined,
+    servicioId: string,
+  ): Promise<{ serviciosActivos: number; visible: boolean }> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const negocioRef = db.collection('negocios').doc(uid);
+    const servicioRef = negocioRef.collection('servicios').doc(servicioId);
+
+    return db.runTransaction(async (transaction) => {
+      const negocioSnap = await transaction.get(negocioRef);
+
+      if (!negocioSnap.exists) {
+        throw new NotFoundException('Perfil del negocio no encontrado.');
+      }
+
+      const negocioData = negocioSnap.data() ?? {};
+      this.validarNegocioActivo(
+        negocioData,
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+
+      const servicioSnap = await transaction.get(servicioRef);
+      if (!servicioSnap.exists) {
+        throw new NotFoundException(
+          `El servicio con ID '${servicioId}' no existe en este negocio.`,
+        );
+      }
+
+      const servicioData = servicioSnap.data() ?? {};
+
+      // Si ya tuvo reservas, no se puede eliminar (RN-23, D6)
+      if (servicioData.tuvoReservas === true) {
+        throw new ConflictException(
+          'Este servicio ya tuvo reservas. Desactívalo en lugar de eliminarlo.',
+        );
+      }
+
+      // Obtener todos los servicios excepto el que se eliminará
+      const todosServiciosSnap = await transaction.get(
+        negocioRef.collection('servicios'),
+      );
+
+      const nombresServiciosActivos: string[] = [];
+      for (const doc of todosServiciosSnap.docs) {
+        if (doc.id === servicioId) continue;
+        const esActivo = Boolean(doc.data().activo ?? true);
+        if (esActivo) {
+          const nombre = doc.data().nombre;
+          if (
+            nombre &&
+            typeof nombre === 'string' &&
+            nombre.trim().length > 0
+          ) {
+            nombresServiciosActivos.push(nombre.trim());
+          }
+        }
+      }
+
+      const metadatos = recalcularMetadatosNegocio({
+        nombreNegocio: negocioData.nombre ?? '',
+        perfilCompleto: negocioData.perfilCompleto ?? false,
+        activo: negocioData.activo ?? true,
+        nombresServiciosActivos,
+      });
+
+      transaction.delete(servicioRef);
+
+      transaction.update(negocioRef, {
+        serviciosActivos: metadatos.serviciosActivos,
+        visible: metadatos.visible,
+        palabrasClave: metadatos.palabrasClave,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        serviciosActivos: metadatos.serviciosActivos,
+        visible: metadatos.visible,
+      };
+    });
   }
 
   /**
@@ -1164,6 +1490,14 @@ export class NegociosService {
     this.logger.log('Catálogo de categorías iniciales sembrado en Firestore.');
   }
 
+  private formatearFechaIso(ts: any): string | undefined {
+    if (!ts) return undefined;
+    if (ts instanceof Timestamp) return ts.toDate().toISOString();
+    if (typeof ts?.toDate === 'function') return ts.toDate().toISOString();
+    if (typeof ts === 'string') return ts;
+    return undefined;
+  }
+
   private formatearRespuestaPerfil(
     uid: string,
     datos: Record<string, any>,
@@ -1171,14 +1505,6 @@ export class NegociosService {
     camposFaltantes: string[],
     creadoEnTimestamp?: any,
   ): RespuestaPerfilDto {
-    const formatTimestamp = (ts: any): string | undefined => {
-      if (!ts) return undefined;
-      if (ts instanceof Timestamp) return ts.toDate().toISOString();
-      if (typeof ts?.toDate === 'function') return ts.toDate().toISOString();
-      if (typeof ts === 'string') return ts;
-      return undefined;
-    };
-
     return {
       id: uid,
       uidDueno: uid,
@@ -1200,8 +1526,8 @@ export class NegociosService {
       palabrasClave: Array.isArray(datos.palabrasClave)
         ? datos.palabrasClave
         : [],
-      creadoEn: formatTimestamp(creadoEnTimestamp ?? datos.creadoEn),
-      actualizadoEn: formatTimestamp(datos.actualizadoEn),
+      creadoEn: this.formatearFechaIso(creadoEnTimestamp ?? datos.creadoEn),
+      actualizadoEn: this.formatearFechaIso(datos.actualizadoEn),
     };
   }
 }
