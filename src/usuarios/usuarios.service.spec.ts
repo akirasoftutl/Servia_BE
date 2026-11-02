@@ -1,4 +1,10 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { UsuariosService } from './usuarios.service.js';
@@ -80,6 +86,146 @@ describe('UsuariosService', () => {
       await expect(servicio.obtenerPerfil('c1')).rejects.toBeInstanceOf(
         ForbiddenException,
       );
+    });
+  });
+
+  describe('actualizarPerfil (MVP-05)', () => {
+    it('edita nombre y teléfono normalizados, con actualizadoEn y sin tocar Auth', async () => {
+      const { servicio, update, updateUser, doc } = crearDoble(cliente);
+
+      const resultado = await servicio.actualizarPerfil('c1', {
+        nombre: '  Juan Pablo Pérez ',
+        telefono: '4779876543',
+      });
+
+      expect(doc).toHaveBeenCalledWith('c1');
+      expect(update).toHaveBeenCalledTimes(1);
+      const escrito = update.mock.calls[0][0] as Record<string, unknown>;
+      expect(escrito).toMatchObject({
+        nombre: 'Juan Pablo Pérez',
+        telefono: '4779876543',
+      });
+      expect(escrito).toHaveProperty('actualizadoEn');
+      expect(escrito).not.toHaveProperty('correo');
+      expect(updateUser).not.toHaveBeenCalled();
+      expect(resultado).toEqual({
+        nombre: 'Juan Pablo Pérez',
+        correo: 'juan@example.com',
+        telefono: '4779876543',
+      });
+    });
+
+    it('responde 400 con el cuerpo vacío sin leer ni escribir nada', async () => {
+      const { servicio, update, doc, updateUser } = crearDoble(cliente);
+      await expect(servicio.actualizarPerfil('c1', {})).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(doc).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      expect(updateUser).not.toHaveBeenCalled();
+    });
+
+    it('responde 400 si el nombre queda con menos de 2 caracteres al quitar espacios', async () => {
+      const { servicio, update } = crearDoble(cliente);
+      await expect(
+        servicio.actualizarPerfil('c1', { nombre: '    ' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('cambia un correo libre primero en Auth y después en Firestore, normalizado (RN-02)', async () => {
+      const orden: string[] = [];
+      const updateUser = vi.fn().mockImplementation(async () => {
+        orden.push('auth');
+      });
+      const update = vi.fn().mockImplementation(async () => {
+        orden.push('firestore');
+      });
+      const { servicio } = crearDoble(cliente, { update, updateUser });
+
+      const resultado = await servicio.actualizarPerfil('c1', {
+        correo: ' Nuevo@Example.com ',
+      });
+
+      expect(updateUser).toHaveBeenCalledWith('c1', {
+        email: 'nuevo@example.com',
+      });
+      expect(update.mock.calls[0][0]).toMatchObject({
+        correo: 'nuevo@example.com',
+      });
+      expect(orden).toEqual(['auth', 'firestore']);
+      expect(resultado.correo).toBe('nuevo@example.com');
+    });
+
+    it('con su propio correo (aunque cambie mayúsculas) no llama a Auth ni responde 409', async () => {
+      const updateUser = vi.fn().mockRejectedValue({
+        code: 'auth/email-already-exists',
+      });
+      const { servicio, update } = crearDoble(cliente, { updateUser });
+
+      await expect(
+        servicio.actualizarPerfil('c1', { correo: 'JUAN@example.com' }),
+      ).resolves.toMatchObject({ correo: 'juan@example.com' });
+      expect(updateUser).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledTimes(1);
+    });
+
+    it('responde 409 si el correo ya es de otra cuenta y no escribe en Firestore (RN-02, D10)', async () => {
+      const updateUser = vi.fn().mockRejectedValue({
+        code: 'auth/email-already-exists',
+      });
+      const { servicio, update } = crearDoble(cliente, { updateUser });
+
+      await expect(
+        servicio.actualizarPerfil('c1', {
+          nombre: 'Otro Nombre',
+          correo: 'ocupado@example.com',
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(update).not.toHaveBeenCalled();
+      expect(updateUser).toHaveBeenCalledTimes(1);
+    });
+
+    it('si falla Firestore revierte el correo en Auth y responde 500', async () => {
+      const updateUser = vi.fn().mockResolvedValue(undefined);
+      const update = vi.fn().mockRejectedValue(new Error('Firestore caído'));
+      const { servicio } = crearDoble(cliente, {
+        update,
+        updateUser,
+        correoAuth: 'juan@example.com',
+      });
+
+      await expect(
+        servicio.actualizarPerfil('c1', { correo: 'nuevo@example.com' }),
+      ).rejects.toBeInstanceOf(InternalServerErrorException);
+      expect(updateUser).toHaveBeenNthCalledWith(1, 'c1', {
+        email: 'nuevo@example.com',
+      });
+      expect(updateUser).toHaveBeenNthCalledWith(2, 'c1', {
+        email: 'juan@example.com',
+      });
+    });
+
+    it('si falla Firestore sin cambio de correo no toca Auth', async () => {
+      const update = vi.fn().mockRejectedValue(new Error('Firestore caído'));
+      const { servicio, updateUser } = crearDoble(cliente, { update });
+
+      await expect(
+        servicio.actualizarPerfil('c1', { telefono: '4779876543' }),
+      ).rejects.toBeInstanceOf(InternalServerErrorException);
+      expect(updateUser).not.toHaveBeenCalled();
+    });
+
+    it('responde 403 a una cuenta desactivada sin escribir (RN-08)', async () => {
+      const { servicio, update, updateUser } = crearDoble({
+        ...cliente,
+        activo: false,
+      });
+      await expect(
+        servicio.actualizarPerfil('c1', { correo: 'nuevo@example.com' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(update).not.toHaveBeenCalled();
+      expect(updateUser).not.toHaveBeenCalled();
     });
   });
 });
