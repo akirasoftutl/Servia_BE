@@ -321,7 +321,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Consultar el perfil público de un negocio',
     description:
-      'Devuelve el perfil público de un negocio visible: sus datos, su horario de la semana y si acepta reservas ahora. Solo responde para negocios con visible == true (RN-11, RN-25).',
+      'Devuelve el perfil público de un negocio visible: sus datos, su horario de la semana y si acepta reservas ahora. Solo responde para negocios visibles y activos (RN-08, RN-11, RN-14, RN-25).',
   })
   @ApiParam({
     name: 'id',
@@ -333,7 +333,7 @@ export class NegociosController {
     type: RespuestaNegocioPublicoDto,
   })
   @ApiNotFoundResponse({
-    description: '404: El negocio no existe o no es visible (RN-11).',
+    description: '404: El negocio no existe, está desactivado o no es visible (RN-08, RN-11, RN-14).',
   })
   async obtenerNegocioPublico(
     @Param('id') id: string,

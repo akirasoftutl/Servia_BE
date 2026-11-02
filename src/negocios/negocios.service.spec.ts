@@ -1224,6 +1224,7 @@ describe('NegociosService', () => {
           telefono: '4771234567',
           correoContacto: 'contacto@elbigote.mx',
           visible: true,
+          activo: true,
           tieneHorario: true,
           aceptaReservas: true,
         }),
@@ -1446,6 +1447,34 @@ describe('NegociosService', () => {
       await expect(
         servicio.obtenerNegocioPublico('negocio-inexistente'),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('rechaza el perfil desactivado aunque sea visible (RN-08, RN-14)', async () => {
+      const documento = {
+        exists: true,
+        id: 'desactivado',
+        data: () => ({ visible: true, activo: false }),
+      };
+      const get = vi.fn().mockResolvedValue(documento);
+      const servicio = new NegociosService({
+        firestore: () => ({
+          collection: vi.fn().mockReturnValue({
+            doc: vi.fn().mockReturnValue({
+              get,
+              collection: vi.fn().mockReturnValue({
+                doc: vi.fn().mockReturnValue({
+                  get: vi.fn().mockResolvedValue({ exists: false }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      } as unknown as FirebaseService);
+
+      await expect(servicio.obtenerNegocioPublico('desactivado')).rejects.toMatchObject({
+        status: 404,
+        message: 'Negocio no encontrado o no está disponible.',
+      });
     });
 
     it('lanza 404 NotFound si el negocio existe pero visible es false (RN-11)', async () => {
