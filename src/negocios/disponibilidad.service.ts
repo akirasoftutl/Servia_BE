@@ -133,6 +133,7 @@ export class DisponibilidadService {
           fechaSolicitada,
           diaSiguienteIso(fechaSolicitada),
           zonaHoraria,
+          ahora,
         ),
         this.obtenerBloqueosActivos(db, negocioId),
       ]);
@@ -155,6 +156,7 @@ export class DisponibilidadService {
         hoy,
         diaSiguienteIso(ultimoDia),
         zonaHoraria,
+        ahora,
       ),
       this.obtenerBloqueosActivos(db, negocioId),
     ]);
@@ -290,6 +292,7 @@ export class DisponibilidadService {
     desdeFecha: string,
     hastaFechaExclusiva: string,
     zonaHoraria: string,
+    ahora: Date,
   ): Promise<IntervaloUtc[]> {
     const desde = fechaLocalAUtcConZonaNormalizada(
       desdeFecha,
@@ -311,9 +314,14 @@ export class DisponibilidadService {
 
     return snapshot.docs
       .map((doc) => doc.data())
-      .filter((datos) =>
-        ESTADOS_QUE_OCUPAN_HORARIO.has(String(datos.estado ?? '')),
-      )
+      .filter((datos) => {
+        if (!ESTADOS_QUE_OCUPAN_HORARIO.has(String(datos.estado ?? ''))) {
+          return false;
+        }
+        // RN-41/RN-57/RN-58: liberar al vencer aunque la tarea aún no haya corrido.
+        const venceEn = fechaAUtcDateONull(datos.venceEn);
+        return datos.estado !== 'pendiente' || !venceEn || venceEn > ahora;
+      })
       .map((datos) => ({
         inicio: fechaAUtcDateONull(datos.inicio),
         fin: fechaAUtcDateONull(datos.fin),

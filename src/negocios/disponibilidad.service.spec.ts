@@ -249,6 +249,34 @@ describe('DisponibilidadService', () => {
     expect(resultado['11:00']).toBe(true);
   });
 
+  it.each([
+    ['antes', '2026-11-02T11:59:59Z', true],
+    ['justo ahora', '2026-11-02T12:00:00Z', true],
+    ['después', '2026-11-02T12:00:01Z', false],
+  ])(
+    'evalúa venceEn %s de ahora para liberar días y horas',
+    async (_caso, vencimiento, libre) => {
+      const { disponibilidad } = preparar({
+        reservas: [
+          {
+            negocioId: 'n1',
+            estado: 'pendiente',
+            inicio: fechaLocalAUtcConZonaNormalizada('2026-11-02', '09:00'),
+            fin: fechaLocalAUtcConZonaNormalizada('2026-11-02', '18:00'),
+            venceEn: { toDate: () => new Date(vencimiento as string) },
+          },
+        ],
+      });
+      const resultado = horas(
+        await disponibilidad.consultar('n1', 's1', '2026-11-02'),
+      );
+      expect(resultado).toHaveLength(17);
+      expect(resultado.every((hora) => hora.disponible === libre)).toBe(true);
+      const calendario = dias(await disponibilidad.consultar('n1', 's1'));
+      expect(calendario[0].disponible).toBe(libre);
+    },
+  );
+
   it('también marca ocupados los horarios de una reserva confirmada', async () => {
     const { disponibilidad } = preparar({
       reservas: [
