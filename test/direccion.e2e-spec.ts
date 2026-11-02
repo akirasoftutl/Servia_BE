@@ -141,9 +141,9 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
     await app.close();
     conexionExterna.mockRestore();
   });
-  const patch = (body: unknown) =>
+  const put = (body: unknown) =>
     request(app.getHttpServer())
-      .patch('/negocios/mio')
+      .put('/negocios/mio')
       .set('Authorization', 'Bearer negocio')
       .send(body);
 
@@ -151,7 +151,7 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
     const enviada = Object.fromEntries(
       Object.entries(direccion).map(([k, v]) => [k, ` ${v} `]),
     );
-    const respuesta = await patch({ direccion: enviada }).expect(200);
+    const respuesta = await put({ direccion: enviada }).expect(200);
     expect(datos.direccion).toEqual(direccion);
     expect(datos).not.toHaveProperty('direccionTexto');
     expect(respuesta.body).toMatchObject({
@@ -181,7 +181,7 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
         municipio: 'c'.repeat(largo === 'min' ? 2 : 80),
         estado: 'Ciudad de México',
       };
-      const respuesta = await patch({ direccion: valida }).expect(200);
+      const respuesta = await put({ direccion: valida }).expect(200);
       expect(respuesta.body.direccion).toEqual(valida);
       expect(respuesta.body.direccionTexto).not.toContain('Int.');
     }
@@ -189,7 +189,7 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
   it.each(invalidas)(
     '400 en español y ninguna escritura: %s',
     async (_nombre, valor) => {
-      const respuesta = await patch({ direccion: valor }).expect(400);
+      const respuesta = await put({ direccion: valor }).expect(400);
       expect(respuesta.body.message.length).toBeGreaterThan(0);
       expect(
         respuesta.body.message.every((mensaje: string) =>
@@ -220,12 +220,12 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
         if (ruta.endsWith('mio'))
           expect(respuesta.body.perfilCompleto).toBe(true);
       }
-      const sinDireccion = await patch({
+      const sinDireccion = await put({
         descripcion: 'Nueva descripción',
       }).expect(200);
       expect(sinDireccion.body.perfilCompleto).toBe(true);
       expect(sinDireccion.body.direccionTexto).toBe(' Dirección anterior ');
-      await patch({ direccion }).expect(200);
+      await put({ direccion }).expect(200);
       expect(datos.direccion).toEqual(direccion);
       expect(datos).not.toHaveProperty('direccionTexto');
     },
@@ -242,8 +242,16 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
       .expect(200);
     expect(respuesta.body.perfilCompleto).toBe(false);
     expect(respuesta.body.camposFaltantes).toContain('direccion');
-    const actualizada = await patch({ descripcion: 'Edición' }).expect(200);
+    const actualizada = await put({ descripcion: 'Edición' }).expect(200);
     expect(actualizada.body.visible).toBe(false);
+  });
+  it('rechaza PATCH sin escribir el perfil', async () => {
+    await request(app.getHttpServer())
+      .patch('/negocios/mio')
+      .set('Authorization', 'Bearer negocio')
+      .send({ direccion })
+      .expect(404);
+    expect(escritura).not.toHaveBeenCalled();
   });
   it('mantiene PUT y los permisos de cuenta de negocio', async () => {
     await request(app.getHttpServer())
@@ -253,11 +261,11 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
       .expect(200);
     escritura.mockClear();
     await request(app.getHttpServer())
-      .patch('/negocios/mio')
+      .put('/negocios/mio')
       .send({ direccion })
       .expect(401);
     await request(app.getHttpServer())
-      .patch('/negocios/mio')
+      .put('/negocios/mio')
       .set('Authorization', 'Bearer cliente')
       .send({ direccion })
       .expect(403);
@@ -304,6 +312,7 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
       expect(schemas[nombre]).toHaveProperty('properties.direccion');
       expect(schemas[nombre]).toHaveProperty('properties.direccionTexto');
     }
-    expect(documento.paths['/negocios/mio'].patch).toBeDefined();
+    expect(documento.paths['/negocios/mio'].put).toBeDefined();
+    expect(documento.paths['/negocios/mio'].patch).toBeUndefined();
   });
 });

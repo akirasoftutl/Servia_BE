@@ -101,7 +101,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Actualizar el perfil del negocio propio',
     description:
-      'Actualiza campos del perfil, valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
+      'Actualiza campos del perfil; la dirección se envía como objeto con calle, numeroExterior, numeroInterior opcional, colonia, codigoPostal, municipio y estado. Valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
   })
   @ApiOkResponse({
     description: 'Perfil del negocio actualizado exitosamente.',
@@ -119,34 +119,6 @@ export class NegociosController {
       '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
   })
   async actualizarPerfilMio(
-    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
-    @Body() dto: ActualizarPerfilDto,
-  ): Promise<RespuestaPerfilDto> {
-    return this.negociosService.actualizarPerfilMio(usuario, dto);
-  }
-
-  @Patch('mio')
-  @ApiOperation({
-    summary: 'Actualizar el perfil del negocio propio',
-    description:
-      'Actualiza campos del perfil, valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
-  })
-  @ApiOkResponse({
-    description: 'Perfil del negocio actualizado exitosamente.',
-    type: RespuestaPerfilDto,
-  })
-  @ApiBadRequestResponse({
-    description:
-      '400: Campos con formato inválido o la categoría indicada no existe en el catálogo.',
-  })
-  @ApiUnauthorizedResponse({
-    description: '401: Falta token de sesión o token inválido.',
-  })
-  @ApiForbiddenResponse({
-    description:
-      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
-  })
-  async actualizarPerfilMioParcial(
     @UsuarioActual() usuario: UsuarioAutenticado | undefined,
     @Body() dto: ActualizarPerfilDto,
   ): Promise<RespuestaPerfilDto> {
