@@ -1,9 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
-import {
-  fechaLocalAUtcConZonaNormalizada,
-} from './disponibilidad-tiempo.util.js';
+import { fechaLocalAUtcConZonaNormalizada } from './disponibilidad-tiempo.util.js';
 import { DisponibilidadService } from './disponibilidad.service.js';
 import type {
   DiaDisponibilidadDto,
@@ -145,7 +143,9 @@ function dias(
   return resultado as DiaDisponibilidadDto[];
 }
 
-function mapaHoras(resultado: HoraDisponibilidadDto[]): Record<string, boolean> {
+function mapaHoras(
+  resultado: HoraDisponibilidadDto[],
+): Record<string, boolean> {
   return Object.fromEntries(
     resultado.map((horario) => [horario.hora, horario.disponible]),
   );
@@ -160,6 +160,21 @@ describe('DisponibilidadService', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('no ofrece días ni horas mientras el negocio tiene pausadas las reservas', async () => {
+    const { disponibilidad } = preparar({
+      negocio: { visible: true, activo: true, aceptaReservas: false },
+    });
+    const calendario = dias(await disponibilidad.consultar('n1', 's1'));
+    expect(calendario).toHaveLength(30);
+    expect(calendario.every((dia) => !dia.disponible)).toBe(true);
+    expect(await disponibilidad.consultar('n1', 's1', '2026-11-02')).toEqual(
+      [],
+    );
+    await expect(disponibilidad.consultar('n1', 's1', 'ayer')).rejects.toThrow(
+      BadRequestException,
+    );
   });
 
   it('devuelve los próximos 30 días con su disponibilidad', async () => {
@@ -206,7 +221,9 @@ describe('DisponibilidadService', () => {
   it('no ofrece horarios en un día de descanso', async () => {
     const { disponibilidad } = preparar();
 
-    expect(await disponibilidad.consultar('n1', 's1', '2026-11-08')).toEqual([]);
+    expect(await disponibilidad.consultar('n1', 's1', '2026-11-08')).toEqual(
+      [],
+    );
   });
 
   it('marca ocupados los horarios que chocan con una reserva pendiente', async () => {

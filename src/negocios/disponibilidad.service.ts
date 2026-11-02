@@ -5,10 +5,7 @@ import {
 } from '@nestjs/common';
 import type { Firestore } from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
-import {
-  normalizarZonaHoraria,
-  horaAMinutos,
-} from './horario-tiempo.util.js';
+import { normalizarZonaHoraria, horaAMinutos } from './horario-tiempo.util.js';
 import {
   DIAS_VENTANA_DISPONIBILIDAD,
   INTERVALO_DISPONIBILIDAD_MINUTOS,
@@ -64,12 +61,16 @@ export class DisponibilidadService {
 
     const negocioDoc = await db.collection('negocios').doc(negocioId).get();
     if (!negocioDoc.exists) {
-      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Negocio no encontrado o no está disponible.',
+      );
     }
 
     const datosNegocio = negocioDoc.data() ?? {};
     if (datosNegocio.visible !== true || datosNegocio.activo === false) {
-      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Negocio no encontrado o no está disponible.',
+      );
     }
 
     const servicioDoc = await db
@@ -103,6 +104,16 @@ export class DisponibilidadService {
     const fechaSolicitada = fecha?.trim();
     if (fechaSolicitada !== undefined) {
       this.validarFechaSolicitada(fechaSolicitada, hoy, ultimoDia);
+    }
+
+    // RN-13/RN-14: la pausa conserva la visibilidad, pero no ofrece reservas.
+    if (datosNegocio.aceptaReservas === false) {
+      return fechaSolicitada !== undefined
+        ? []
+        : ventanaDeFechas(hoy, DIAS_VENTANA_DISPONIBILIDAD).map((dia) => ({
+            fecha: dia,
+            disponible: false,
+          }));
     }
 
     const horarioDoc = await db
@@ -178,9 +189,7 @@ export class DisponibilidadService {
     }
 
     if (fecha < hoy) {
-      throw new BadRequestException(
-        'La fecha no puede estar en el pasado.',
-      );
+      throw new BadRequestException('La fecha no puede estar en el pasado.');
     }
 
     if (fecha > ultimoDia) {
@@ -282,7 +291,11 @@ export class DisponibilidadService {
     hastaFechaExclusiva: string,
     zonaHoraria: string,
   ): Promise<IntervaloUtc[]> {
-    const desde = fechaLocalAUtcConZonaNormalizada(desdeFecha, '00:00', zonaHoraria);
+    const desde = fechaLocalAUtcConZonaNormalizada(
+      desdeFecha,
+      '00:00',
+      zonaHoraria,
+    );
     const hasta = fechaLocalAUtcConZonaNormalizada(
       hastaFechaExclusiva,
       '00:00',
