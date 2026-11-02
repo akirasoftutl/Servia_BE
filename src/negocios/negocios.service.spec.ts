@@ -1,3 +1,4 @@
+import { FieldValue } from 'firebase-admin/firestore';
 import { direccion } from './direccion.fixture.js';
 import {
   BadRequestException,
@@ -343,6 +344,43 @@ describe('NegociosService', () => {
       expect(respuesta.camposFaltantes).toEqual([]);
       expect(respuesta.palabrasClave).toContain('barberia');
       expect(respuesta.palabrasClave).toContain('real');
+    });
+
+    it('borra el texto legado y recalcula direccionTexto al guardar la dirección estructurada', async () => {
+      const update = vi.fn().mockResolvedValue(undefined);
+      const documento = {
+        get: vi.fn().mockResolvedValue({
+          exists: true,
+          data: () => ({
+            direccion: null,
+            direccionTexto: 'Dirección anterior que debe desaparecer',
+            activo: true,
+          }),
+        }),
+        update,
+        collection: () => ({
+          where: () => ({ get: async () => ({ docs: [] }) }),
+        }),
+      };
+      const servicio = new NegociosService({
+        firestore: () => ({ collection: () => ({ doc: () => documento }) }),
+      } as unknown as FirebaseService);
+
+      const respuesta = await servicio.actualizarPerfilMio(
+        { uid: 'negocio-123', tipo: 'negocio' },
+        { direccion: { ...direccion } },
+      );
+
+      expect(update).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          direccion,
+          direccionTexto: FieldValue.delete(),
+        }),
+      );
+      expect(respuesta.direccion).toEqual(direccion);
+      expect(respuesta.direccionTexto).toBe(
+        'Blvd. Adolfo López Mateos 123 Int. 4, Col. Centro, 37000, León, Guanajuato',
+      );
     });
 
     it('actualizar perfil preserva las palabras clave de los servicios activos ya registrados', async () => {
