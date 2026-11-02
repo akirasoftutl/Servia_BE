@@ -352,6 +352,32 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
     expect(reservas()).toHaveLength(1);
   });
 
+  it('dos solicitudes simultáneas de servicios distintos del mismo negocio que se traslapan: solo se crea una (D3, RN-40)', async () => {
+    const { db, servicio, reservas } = preparar();
+    db.sembrar('negocios/n1/servicios/s2', {
+      nombre: 'Tinte',
+      precio: 300,
+      duracionMin: 90,
+      activo: true,
+      tuvoReservas: false,
+    });
+
+    const resultados = await Promise.allSettled([
+      servicio.crear(cliente('c1'), solicitud()),
+      servicio.crear(
+        cliente('c2'),
+        solicitud({ servicioId: 's2', inicio: '2026-11-10T10:30:00-06:00' }),
+      ),
+    ]);
+
+    expect(resultados.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rechazos = resultados.filter(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+    expect(rechazos[0]?.reason).toBeInstanceOf(ConflictException);
+    expect(reservas()).toHaveLength(1);
+  });
+
   it('el horario queda ocupado para los demás clientes desde ese momento (RN-41)', async () => {
     const { servicio, disponibilidad } = preparar();
     const antes = (await disponibilidad.consultar(

@@ -4,6 +4,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { FieldValue } from 'firebase-admin/firestore';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
@@ -84,6 +85,14 @@ export class ReservasClienteService {
       });
       // D6: un servicio con reservas ya no se puede eliminar.
       tx.update(servicioRef, { tuvoReservas: true });
+      // Candado por negocio (D3, RN-40): toda solicitud escribe el documento
+      // del negocio que ya leyó, así Firestore serializa las solicitudes del
+      // mismo negocio aunque sean de servicios distintos, sin depender de que
+      // bloquee el rango de la consulta de reservas. Solo toca `actualizadoEn`,
+      // que el documento ya tiene; no cambia perfilCompleto ni visible.
+      tx.update(db.collection('negocios').doc(dto.negocioId), {
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
 
       return {
         id: reservaRef.id,
