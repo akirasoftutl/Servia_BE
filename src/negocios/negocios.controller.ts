@@ -25,6 +25,7 @@ import {
   ApiOperation,
   ApiTags,
   ApiUnauthorizedResponse,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import {
@@ -40,7 +41,12 @@ import { RespuestaEstadoServicioDto } from './dto/respuesta-estado-servicio.dto.
 import { ActualizarHorarioDto } from './dto/actualizar-horario.dto.js';
 import { ConfirmarHorarioQueryDto } from './dto/confirmar-horario-query.dto.js';
 import { CrearServicioDto } from './dto/crear-servicio.dto.js';
+import { DisponibilidadQueryDto } from './dto/disponibilidad-query.dto.js';
 import { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
+import {
+  DiaDisponibilidadDto,
+  HoraDisponibilidadDto,
+} from './dto/respuesta-disponibilidad.dto.js';
 import { RespuestaHorarioDto } from './dto/respuesta-horario.dto.js';
 import { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
 import { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
@@ -50,6 +56,7 @@ import {
   RespuestaDetalleServicioPublicoDto,
   RespuestaServicioPublicoDto,
 } from './dto/respuesta-servicio-publico.dto.js';
+import { DisponibilidadService } from './disponibilidad.service.js';
 import { ActualizarRecepcionReservasDto } from './dto/actualizar-recepcion-reservas.dto.js';
 import { RespuestaRecepcionReservasDto } from './dto/respuesta-recepcion-reservas.dto.js';
 import { CrearBloqueoDto } from './dto/crear-bloqueo.dto.js';
@@ -63,7 +70,10 @@ import { NegociosService } from './negocios.service.js';
 @SoloNegocio()
 @Controller('negocios')
 export class NegociosController {
-  constructor(private readonly negociosService: NegociosService) {}
+  constructor(
+    private readonly negociosService: NegociosService,
+    private readonly disponibilidadService: DisponibilidadService,
+  ) {}
 
   @Get('mio')
   @ApiOperation({
@@ -570,5 +580,54 @@ export class NegociosController {
     @Param('servicioId') servicioId: string,
   ): Promise<RespuestaDetalleServicioPublicoDto> {
     return this.negociosService.obtenerDetalleServicioPublico(id, servicioId);
+  }
+
+  @Publico()
+  @Get(':id/servicios/:servicioId/disponibilidad')
+  @ApiOperation({
+    summary: 'Consultar la disponibilidad de un servicio (MVP-17)',
+    description:
+      'Calcula, sin token, qué fechas y horarios están libres para un servicio de un negocio visible. Sin `fecha` devuelve los próximos 30 días como una lista de { fecha, disponible }. Con `fecha` (AAAA-MM-DD) devuelve los horarios de inicio de ese día cada 30 minutos como { hora, disponible }. Un horario solo está disponible si el servicio completo cabe en el horario de atención del día (RN-28), no choca con reservas pendientes o confirmadas (RN-30), no cae en un bloqueo activo (RN-33, RN-34) y no ha pasado según la zonaHoraria del negocio (RN-39). Un día es disponible: false si es de descanso, está bloqueado o ya no tiene horarios libres (RN-38).',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador único del negocio (UID del dueño)',
+    example: 'yU871kLm90PqRstUvwXyz',
+  })
+  @ApiParam({
+    name: 'servicioId',
+    description: 'Identificador único del servicio',
+    example: 'srv_corte_clasico_123',
+  })
+  @ApiOkResponse({
+    description:
+      'Disponibilidad obtenida exitosamente. La forma depende de si se envió el parámetro fecha: lista de días o lista de horas.',
+    schema: {
+      oneOf: [
+        {
+          type: 'array',
+          items: { $ref: getSchemaPath(DiaDisponibilidadDto) },
+        },
+        {
+          type: 'array',
+          items: { $ref: getSchemaPath(HoraDisponibilidadDto) },
+        },
+      ],
+    },
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: La fecha es inválida, no existe en el calendario, está en el pasado o queda fuera de los próximos 30 días.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: El negocio no existe, está desactivado o no es visible, o el servicio no existe o está inactivo (RN-08, RN-11, RN-16, RN-21).',
+  })
+  async consultarDisponibilidad(
+    @Param('id') id: string,
+    @Param('servicioId') servicioId: string,
+    @Query() query: DisponibilidadQueryDto,
+  ): Promise<DiaDisponibilidadDto[] | HoraDisponibilidadDto[]> {
+    return this.disponibilidadService.consultar(id, servicioId, query.fecha);
   }
 }
