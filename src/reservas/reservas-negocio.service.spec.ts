@@ -495,6 +495,37 @@ describe('ReservasNegocioService (MVP-22)', () => {
     expect(resultado.items.map((item) => item.id)).toEqual(['futura']);
   });
 
+  it('prioriza las Pendientes vigentes antes de paginar y conserva las vencidas en el resto', async () => {
+    const { servicio } = preparar([
+      reserva('vencida', {
+        estado: 'pendiente',
+        inicio: new Date('2026-11-02T13:00:00Z'),
+        venceEn: new Date('2026-11-02T11:00:00Z'),
+      }),
+      reserva('vigente', {
+        estado: 'pendiente',
+        inicio: new Date('2026-11-02T14:00:00Z'),
+        venceEn: new Date('2026-11-02T13:00:00Z'),
+      }),
+      reserva('confirmada', { inicio: new Date('2026-11-02T15:00:00Z') }),
+    ]);
+    const primera = await servicio.listar(usuario, dto({ limite: 1 }));
+    expect(primera.items.map((item) => item.id)).toEqual(['vigente']);
+    const segunda = await servicio.listar(
+      usuario,
+      dto({ limite: 1, cursor: primera.siguiente! }),
+    );
+    expect(segunda.items.map((item) => [item.id, item.estado])).toEqual([
+      ['vencida', 'rechazada_vencimiento'],
+    ]);
+    const tercera = await servicio.listar(
+      usuario,
+      dto({ limite: 1, cursor: segunda.siguiente! }),
+    );
+    expect(tercera.items.map((item) => item.id)).toEqual(['confirmada']);
+    expect(tercera.siguiente).toBeNull();
+  });
+
   it('pagina Pendientes y luego el resto sin duplicados ni huecos', async () => {
     const { servicio } = preparar([
       reserva('p1', {

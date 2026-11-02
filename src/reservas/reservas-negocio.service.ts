@@ -100,7 +100,7 @@ export class ReservasNegocioService {
         ahora,
       );
     } else {
-      pagina = await this.leerPorDefecto(negocioId, rango, filtro);
+      pagina = await this.leerPorDefecto(negocioId, rango, filtro, ahora);
     }
 
     return this.construirRespuesta(pagina, ahora);
@@ -146,38 +146,48 @@ export class ReservasNegocioService {
     negocioId: string,
     rango: RangoConsulta,
     filtro: ListarReservasNegocioDto,
+    ahora: Date,
   ): Promise<Pagina> {
     const cursor = await this.obtenerCursor(negocioId, filtro.cursor);
     const documentos: QueryDocumentSnapshot[] = [];
 
     // Las Pendientes siempre van antes que cualquier otro estado.
     const fasePendiente =
-      cursor === null || cursor.data()?.estado === ROL_PENDIENTE;
+      cursor === null ||
+      this.estadoEfectivo(cursor.data(), ahora) === ROL_PENDIENTE;
 
     if (fasePendiente) {
       let consultaPendientes = this.consulta(negocioId, [ROL_PENDIENTE], rango);
       if (cursor) {
         consultaPendientes = consultaPendientes.startAfter(cursor);
       }
-      const pendientes = await consultaPendientes
-        .limit(filtro.limite + 1)
-        .get();
-      documentos.push(...pendientes.docs);
+      const pendientes = await this.leerPagina(
+        consultaPendientes,
+        filtro.limite + 1,
+        (documento) =>
+          this.estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE,
+      );
+      documentos.push(...pendientes.documentos);
     }
 
     if (documentos.length <= filtro.limite) {
       const faltan = filtro.limite + 1 - documentos.length;
       let consultaResto = this.consulta(
         negocioId,
-        ESTADOS_NO_PENDIENTES,
+        [...ESTADOS_NO_PENDIENTES, ROL_PENDIENTE],
         rango,
       );
       // El cursor solo aplica al resto cuando la página anterior terminó ahí.
       if (!fasePendiente && cursor) {
         consultaResto = consultaResto.startAfter(cursor);
       }
-      const resto = await consultaResto.limit(faltan).get();
-      documentos.push(...resto.docs);
+      const resto = await this.leerPagina(
+        consultaResto,
+        faltan,
+        (documento) =>
+          this.estadoEfectivo(documento.data(), ahora) !== ROL_PENDIENTE,
+      );
+      documentos.push(...resto.documentos);
     }
 
     return this.paginar(documentos, filtro.limite);
