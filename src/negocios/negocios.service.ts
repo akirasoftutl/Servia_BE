@@ -1,3 +1,4 @@
+import { esDireccionCompleta, leerDireccion } from './direccion.util.js';
 import {
   BadRequestException,
   ConflictException,
@@ -110,6 +111,14 @@ export function evaluarPerfilCompleto(datos: Record<string, any>): {
   const camposFaltantes: string[] = [];
   for (const campo of CAMPOS_PERFIL_COMPLETO) {
     const valor = datos[campo];
+    if (campo === 'direccion') {
+      // RN-10: la excepción solo aplica a texto legado, nunca a un objeto incompleto.
+      const legado =
+        (valor == null || typeof valor === 'string') &&
+        leerDireccion(datos).direccionTexto.trim().length > 0;
+      if (!esDireccionCompleta(valor) && !legado) camposFaltantes.push(campo);
+      continue;
+    }
     if (
       valor === undefined ||
       valor === null ||
@@ -297,8 +306,16 @@ export class NegociosService {
           : (datosActuales.correoContacto ?? ''),
       direccion:
         dto.direccion !== undefined
-          ? dto.direccion.trim()
-          : (datosActuales.direccion ?? ''),
+          ? Object.fromEntries(
+              Object.entries(dto.direccion)
+                .filter(([, valor]) => valor !== undefined)
+                .map(([campo, valor]) => [campo, valor.trim()]),
+            )
+          : (datosActuales.direccion ?? null),
+      ...(dto.direccion === undefined &&
+      typeof datosActuales.direccionTexto === 'string'
+        ? { direccionTexto: datosActuales.direccionTexto }
+        : {}),
       zonaHoraria: datosActuales.zonaHoraria ?? 'America/Mexico_City',
       activo: datosActuales.activo ?? true,
       aceptaReservas: datosActuales.aceptaReservas ?? true,
@@ -335,6 +352,10 @@ export class NegociosService {
       ...datosCombinados,
       actualizadoEn: FieldValue.serverTimestamp(),
     };
+
+    if (snapshot.exists && dto.direccion !== undefined) {
+      payloadParaGuardar.direccionTexto = FieldValue.delete();
+    }
 
     if (!snapshot.exists) {
       payloadParaGuardar.creadoEn = FieldValue.serverTimestamp();
@@ -1165,7 +1186,7 @@ export class NegociosService {
       descripcion: datos.descripcion || undefined,
       categoriaId: datos.categoriaId ?? '',
       categoria: datos.categoriaId ?? '',
-      direccion: datos.direccion || undefined,
+      ...leerDireccion(datos),
       telefono: datos.telefono ?? '',
       correoContacto: datos.correoContacto || undefined,
       aceptaReservas,
@@ -1550,7 +1571,7 @@ export class NegociosService {
       categoria: datos.categoriaId || undefined,
       telefono: datos.telefono ?? '',
       correoContacto: datos.correoContacto || undefined,
-      direccion: datos.direccion || undefined,
+      ...leerDireccion(datos),
       zonaHoraria: datos.zonaHoraria ?? 'America/Mexico_City',
       activo: Boolean(datos.activo ?? true),
       perfilCompleto,

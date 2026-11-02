@@ -1,3 +1,4 @@
+import { DireccionDto } from './direccion.dto.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class IntervaloHorarioDto {
@@ -92,7 +93,8 @@ export class RespuestaNegocioPublicoDto {
   descripcion?: string;
 
   @ApiProperty({
-    description: 'ID de la categoría del sector a la que pertenece el negocio (D7)',
+    description:
+      'ID de la categoría del sector a la que pertenece el negocio (D7)',
     example: 'cabello-barba',
   })
   categoriaId!: string;
@@ -103,11 +105,21 @@ export class RespuestaNegocioPublicoDto {
   })
   categoria?: string;
 
-  @ApiPropertyOptional({
-    description: 'Dirección física del negocio',
-    example: 'Av. Las Torres 123, Col. Centro, León, Gto.',
+  @ApiProperty({
+    description:
+      'Dirección estructurada; null para datos anteriores sin desglosar',
+    type: DireccionDto,
+    nullable: true,
   })
-  direccion?: string;
+  direccion!: DireccionDto | null;
+
+  @ApiProperty({
+    description:
+      'Dirección lista para mostrar, armada por la API o conservada de datos anteriores',
+    example:
+      'Blvd. Adolfo López Mateos 123 Int. 4, Col. Centro, 37000, León, Guanajuato',
+  })
+  direccionTexto!: string;
 
   @ApiProperty({
     description: 'Teléfono de contacto del negocio',
@@ -129,7 +141,8 @@ export class RespuestaNegocioPublicoDto {
   aceptaReservas!: boolean;
 
   @ApiProperty({
-    description: 'Horario de atención semanal por día ({ abre, cierra } o null si descansa)',
+    description:
+      'Horario de atención semanal por día ({ abre, cierra } o null si descansa)',
     type: HorarioSemanaDto,
   })
   horario!: HorarioSemanaDto;

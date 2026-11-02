@@ -125,6 +125,34 @@ export class NegociosController {
     return this.negociosService.actualizarPerfilMio(usuario, dto);
   }
 
+  @Patch('mio')
+  @ApiOperation({
+    summary: 'Actualizar el perfil del negocio propio',
+    description:
+      'Actualiza campos del perfil, valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
+  })
+  @ApiOkResponse({
+    description: 'Perfil del negocio actualizado exitosamente.',
+    type: RespuestaPerfilDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Campos con formato inválido o la categoría indicada no existe en el catálogo.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  async actualizarPerfilMioParcial(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: ActualizarPerfilDto,
+  ): Promise<RespuestaPerfilDto> {
+    return this.negociosService.actualizarPerfilMio(usuario, dto);
+  }
+
   @Get('mio/servicios/:id')
   @SoloNegocio()
   @ApiOperation({
@@ -515,7 +543,8 @@ export class NegociosController {
     type: RespuestaNegocioPublicoDto,
   })
   @ApiNotFoundResponse({
-    description: '404: El negocio no existe, está desactivado o no es visible (RN-08, RN-11, RN-14).',
+    description:
+      '404: El negocio no existe, está desactivado o no es visible (RN-08, RN-11, RN-14).',
   })
   async obtenerNegocioPublico(
     @Param('id') id: string,

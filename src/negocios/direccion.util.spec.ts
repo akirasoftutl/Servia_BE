@@ -8,15 +8,7 @@ import {
   leerDireccion,
 } from './direccion.util.js';
 
-export const direccion = {
-  calle: 'Blvd. Adolfo López Mateos',
-  numeroExterior: '123',
-  numeroInterior: '4',
-  colonia: 'Centro',
-  codigoPostal: '37000',
-  municipio: 'León',
-  estado: 'Guanajuato',
-};
+import { direccion } from './direccion.fixture.js';
 
 describe('Dirección del negocio', () => {
   it('recorta todos los campos y arma el texto con y sin interior', () => {

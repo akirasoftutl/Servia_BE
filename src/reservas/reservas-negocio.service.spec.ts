@@ -1,3 +1,4 @@
+import { direccion } from '../negocios/direccion.fixture.js';
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
@@ -194,7 +195,7 @@ function preparar(
     usuarios: Object.entries(usuarios).map(([id, datos]) =>
       documento(id, datos),
     ),
-    negocios: [documento('n1', { zonaHoraria })],
+    negocios: [documento('n1', { zonaHoraria, direccion: { ...direccion } })],
   };
   const db = {
     collection: vi.fn((nombre: string) =>
