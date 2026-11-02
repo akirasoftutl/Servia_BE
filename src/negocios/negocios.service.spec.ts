@@ -613,6 +613,73 @@ describe('NegociosService', () => {
     });
 
     describe('actualizarServicioMio (PUT /negocios/mio/servicios/:id)', () => {
+      it('rechaza con 403 sin leer el servicio ni escribir si el negocio está desactivado (RN-08)', async () => {
+        const servicioRef = { id: 'srv-1' };
+        const serviciosRef = {
+          doc: vi.fn(() => servicioRef),
+          where: vi.fn(() => 'queryActivos'),
+        };
+        const negocioRef = {
+          collection: vi.fn(() => serviciosRef),
+        };
+        const fakeTransaction = {
+          get: vi.fn((target: any) => {
+            if (target === negocioRef) {
+              return Promise.resolve({
+                exists: true,
+                data: () => ({ activo: false, nombre: 'Barbería' }),
+              });
+            }
+            if (target === servicioRef) {
+              return Promise.resolve({
+                exists: true,
+                data: () => ({
+                  nombre: 'Corte',
+                  activo: false,
+                  tuvoReservas: false,
+                }),
+              });
+            }
+            return Promise.resolve({ docs: [] });
+          }),
+          set: vi.fn(),
+          update: vi.fn(),
+          delete: vi.fn(),
+        };
+        const fakeFirestore = {
+          collection: vi.fn(() => ({ doc: vi.fn(() => negocioRef) })),
+          runTransaction: vi.fn((cb: (t: any) => Promise<any>) =>
+            cb(fakeTransaction),
+          ),
+        };
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        try {
+          await servicio.actualizarServicioMio(usuarioNegocio, 'srv-1', {
+            nombre: 'Corte Premium',
+            descripcion: 'Corte con lavado',
+            precio: 200,
+            duracionMin: 40,
+          });
+          expect.unreachable('Debería haber lanzado ForbiddenException');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ForbiddenException);
+          const respuesta = (error as ForbiddenException).getResponse() as any;
+          expect(respuesta.statusCode).toBe(403);
+          expect(respuesta.message).toBe(
+            'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+          );
+        }
+
+        expect(fakeTransaction.get).toHaveBeenCalledTimes(1);
+        expect(fakeTransaction.get).toHaveBeenCalledWith(negocioRef);
+        expect(fakeTransaction.set).not.toHaveBeenCalled();
+        expect(fakeTransaction.update).not.toHaveBeenCalled();
+        expect(fakeTransaction.delete).not.toHaveBeenCalled();
+      });
+
       it('actualiza los campos del servicio y recalcula palabrasClave si está activo', async () => {
         const mockNegocioSnap = {
           exists: true,
@@ -757,6 +824,70 @@ describe('NegociosService', () => {
     });
 
     describe('cambiarEstadoServicio (PATCH /negocios/mio/servicios/:id/estado)', () => {
+      it('rechaza con 403 sin leer el servicio ni escribir si el negocio está desactivado (RN-08)', async () => {
+        const servicioRef = { id: 'srv-1' };
+        const serviciosRef = {
+          doc: vi.fn(() => servicioRef),
+          where: vi.fn(() => 'queryActivos'),
+        };
+        const negocioRef = {
+          collection: vi.fn(() => serviciosRef),
+        };
+        const fakeTransaction = {
+          get: vi.fn((target: any) => {
+            if (target === negocioRef) {
+              return Promise.resolve({
+                exists: true,
+                data: () => ({ activo: false, nombre: 'Barbería' }),
+              });
+            }
+            if (target === servicioRef) {
+              return Promise.resolve({
+                exists: true,
+                data: () => ({
+                  nombre: 'Corte',
+                  activo: false,
+                  tuvoReservas: false,
+                }),
+              });
+            }
+            return Promise.resolve({ docs: [] });
+          }),
+          set: vi.fn(),
+          update: vi.fn(),
+          delete: vi.fn(),
+        };
+        const fakeFirestore = {
+          collection: vi.fn(() => ({ doc: vi.fn(() => negocioRef) })),
+          runTransaction: vi.fn((cb: (t: any) => Promise<any>) =>
+            cb(fakeTransaction),
+          ),
+        };
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        try {
+          await servicio.cambiarEstadoServicio(usuarioNegocio, 'srv-1', {
+            activo: true,
+          });
+          expect.unreachable('Debería haber lanzado ForbiddenException');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ForbiddenException);
+          const respuesta = (error as ForbiddenException).getResponse() as any;
+          expect(respuesta.statusCode).toBe(403);
+          expect(respuesta.message).toBe(
+            'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+          );
+        }
+
+        expect(fakeTransaction.get).toHaveBeenCalledTimes(1);
+        expect(fakeTransaction.get).toHaveBeenCalledWith(negocioRef);
+        expect(fakeTransaction.set).not.toHaveBeenCalled();
+        expect(fakeTransaction.update).not.toHaveBeenCalled();
+        expect(fakeTransaction.delete).not.toHaveBeenCalled();
+      });
+
       it('desactiva un servicio, actualiza serviciosActivos y pone visible en false si no quedan activos (RN-11)', async () => {
         const mockNegocioSnap = {
           exists: true,
@@ -900,6 +1031,68 @@ describe('NegociosService', () => {
     });
 
     describe('eliminarServicio (DELETE /negocios/mio/servicios/:id)', () => {
+      it('rechaza con 403 sin leer el servicio ni escribir si el negocio está desactivado (RN-08)', async () => {
+        const servicioRef = { id: 'srv-1' };
+        const serviciosRef = {
+          doc: vi.fn(() => servicioRef),
+          where: vi.fn(() => 'queryActivos'),
+        };
+        const negocioRef = {
+          collection: vi.fn(() => serviciosRef),
+        };
+        const fakeTransaction = {
+          get: vi.fn((target: any) => {
+            if (target === negocioRef) {
+              return Promise.resolve({
+                exists: true,
+                data: () => ({ activo: false, nombre: 'Barbería' }),
+              });
+            }
+            if (target === servicioRef) {
+              return Promise.resolve({
+                exists: true,
+                data: () => ({
+                  nombre: 'Corte',
+                  activo: false,
+                  tuvoReservas: false,
+                }),
+              });
+            }
+            return Promise.resolve({ docs: [] });
+          }),
+          set: vi.fn(),
+          update: vi.fn(),
+          delete: vi.fn(),
+        };
+        const fakeFirestore = {
+          collection: vi.fn(() => ({ doc: vi.fn(() => negocioRef) })),
+          runTransaction: vi.fn((cb: (t: any) => Promise<any>) =>
+            cb(fakeTransaction),
+          ),
+        };
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        try {
+          await servicio.eliminarServicio(usuarioNegocio, 'srv-1');
+          expect.unreachable('Debería haber lanzado ForbiddenException');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ForbiddenException);
+          const respuesta = (error as ForbiddenException).getResponse() as any;
+          expect(respuesta.statusCode).toBe(403);
+          expect(respuesta.message).toBe(
+            'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+          );
+        }
+
+        expect(fakeTransaction.get).toHaveBeenCalledTimes(1);
+        expect(fakeTransaction.get).toHaveBeenCalledWith(negocioRef);
+        expect(fakeTransaction.set).not.toHaveBeenCalled();
+        expect(fakeTransaction.update).not.toHaveBeenCalled();
+        expect(fakeTransaction.delete).not.toHaveBeenCalled();
+      });
+
       it('elimina el servicio si tuvoReservas es false (RN-23, D6)', async () => {
         const mockNegocioSnap = {
           exists: true,

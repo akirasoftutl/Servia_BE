@@ -408,15 +408,19 @@ export class NegociosService {
     const ahora = new Date();
 
     return db.runTransaction(async (transaction) => {
-      const [negocioSnap, servicioSnap] = await Promise.all([
-        transaction.get(negocioRef),
-        transaction.get(servicioRef),
-      ]);
+      const negocioSnap = await transaction.get(negocioRef);
 
       if (!negocioSnap.exists) {
         throw new NotFoundException('Perfil del negocio no encontrado.');
       }
 
+      const negocioData = negocioSnap.data() ?? {};
+      this.validarNegocioActivo(
+        negocioData,
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+
+      const servicioSnap = await transaction.get(servicioRef);
       if (!servicioSnap.exists) {
         throw new NotFoundException(
           `El servicio con ID '${servicioId}' no existe en este negocio.`,
@@ -424,7 +428,6 @@ export class NegociosService {
       }
 
       const servicioData = servicioSnap.data() ?? {};
-      const negocioData = negocioSnap.data() ?? {};
 
       const nuevoNombre = dto.nombre.trim();
       const nuevaDescripcion = dto.descripcion.trim();
@@ -499,15 +502,19 @@ export class NegociosService {
     const ahora = new Date();
 
     return db.runTransaction(async (transaction) => {
-      const [negocioSnap, servicioSnap] = await Promise.all([
-        transaction.get(negocioRef),
-        transaction.get(servicioRef),
-      ]);
+      const negocioSnap = await transaction.get(negocioRef);
 
       if (!negocioSnap.exists) {
         throw new NotFoundException('Perfil del negocio no encontrado.');
       }
 
+      const negocioData = negocioSnap.data() ?? {};
+      this.validarNegocioActivo(
+        negocioData,
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+
+      const servicioSnap = await transaction.get(servicioRef);
       if (!servicioSnap.exists) {
         throw new NotFoundException(
           `El servicio con ID '${servicioId}' no existe en este negocio.`,
@@ -515,7 +522,6 @@ export class NegociosService {
       }
 
       const servicioData = servicioSnap.data() ?? {};
-      const negocioData = negocioSnap.data() ?? {};
       const nuevoActivo = Boolean(dto.activo);
 
       // Obtenemos todos los servicios del negocio para calcular el nuevo conjunto de activos
@@ -595,15 +601,19 @@ export class NegociosService {
     const servicioRef = negocioRef.collection('servicios').doc(servicioId);
 
     return db.runTransaction(async (transaction) => {
-      const [negocioSnap, servicioSnap] = await Promise.all([
-        transaction.get(negocioRef),
-        transaction.get(servicioRef),
-      ]);
+      const negocioSnap = await transaction.get(negocioRef);
 
       if (!negocioSnap.exists) {
         throw new NotFoundException('Perfil del negocio no encontrado.');
       }
 
+      const negocioData = negocioSnap.data() ?? {};
+      this.validarNegocioActivo(
+        negocioData,
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+
+      const servicioSnap = await transaction.get(servicioRef);
       if (!servicioSnap.exists) {
         throw new NotFoundException(
           `El servicio con ID '${servicioId}' no existe en este negocio.`,
@@ -611,7 +621,6 @@ export class NegociosService {
       }
 
       const servicioData = servicioSnap.data() ?? {};
-      const negocioData = negocioSnap.data() ?? {};
 
       // Si ya tuvo reservas, no se puede eliminar (RN-23, D6)
       if (servicioData.tuvoReservas === true) {
