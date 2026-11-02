@@ -3,6 +3,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { FieldPath } from 'firebase-admin/firestore';
 import type {
   DocumentSnapshot,
   Query,
@@ -43,6 +44,13 @@ const ROL_VENCIDA = 'rechazada_vencimiento';
 interface RangoConsulta {
   desde?: Date;
   hastaExclusivo?: Date;
+}
+
+interface CursorPorDefecto {
+  negocioId: string;
+  fase: 'pendiente' | 'resto';
+  inicio: string;
+  id: string;
 }
 
 interface Pagina {
@@ -148,18 +156,23 @@ export class ReservasNegocioService {
     filtro: ListarReservasNegocioDto,
     ahora: Date,
   ): Promise<Pagina> {
-    const cursor = await this.obtenerCursor(negocioId, filtro.cursor);
+    const cursor = await this.cursorPorDefecto(negocioId, filtro.cursor, ahora);
     const documentos: QueryDocumentSnapshot[] = [];
 
     // Las Pendientes siempre van antes que cualquier otro estado.
-    const fasePendiente =
-      cursor === null ||
-      this.estadoEfectivo(cursor.data(), ahora) === ROL_PENDIENTE;
+    const fasePendiente = cursor === null || cursor.fase === ROL_PENDIENTE;
 
     if (fasePendiente) {
-      let consultaPendientes = this.consulta(negocioId, [ROL_PENDIENTE], rango);
+      let consultaPendientes = this.consulta(
+        negocioId,
+        [ROL_PENDIENTE],
+        rango,
+      ).orderBy(FieldPath.documentId(), 'asc');
       if (cursor) {
-        consultaPendientes = consultaPendientes.startAfter(cursor);
+        consultaPendientes = consultaPendientes.startAfter(
+          new Date(cursor.inicio),
+          cursor.id,
+        );
       }
       const pendientes = await this.leerPagina(
         consultaPendientes,
@@ -176,10 +189,13 @@ export class ReservasNegocioService {
         negocioId,
         [...ESTADOS_NO_PENDIENTES, ROL_PENDIENTE],
         rango,
-      );
+      ).orderBy(FieldPath.documentId(), 'asc');
       // El cursor solo aplica al resto cuando la página anterior terminó ahí.
       if (!fasePendiente && cursor) {
-        consultaResto = consultaResto.startAfter(cursor);
+        consultaResto = consultaResto.startAfter(
+          new Date(cursor.inicio),
+          cursor.id,
+        );
       }
       const resto = await this.leerPagina(
         consultaResto,
@@ -190,7 +206,68 @@ export class ReservasNegocioService {
       documentos.push(...resto.documentos);
     }
 
-    return this.paginar(documentos, filtro.limite);
+    const pagina = this.paginar(documentos, filtro.limite);
+    if (pagina.siguiente) {
+      const ultimo = pagina.documentos[pagina.documentos.length - 1];
+      const posicion: CursorPorDefecto = {
+        negocioId,
+        fase:
+          this.estadoEfectivo(ultimo.data(), ahora) === ROL_PENDIENTE
+            ? 'pendiente'
+            : 'resto',
+        inicio: fechaAUtc(ultimo.data().inicio)!.toISOString(),
+        id: ultimo.id,
+      };
+      pagina.siguiente = `v1.${Buffer.from(JSON.stringify(posicion)).toString('base64url')}`;
+    }
+    return pagina;
+  }
+
+  private async cursorPorDefecto(
+    negocioId: string,
+    texto: string | undefined,
+    ahora: Date,
+  ): Promise<CursorPorDefecto | null> {
+    if (texto === undefined) return null;
+    if (texto.startsWith('v1.')) {
+      try {
+        const valor: unknown = JSON.parse(
+          Buffer.from(texto.slice(3), 'base64url').toString('utf8'),
+        );
+        const cursor = valor as Partial<CursorPorDefecto> | null;
+        if (
+          cursor &&
+          cursor.negocioId === negocioId &&
+          (cursor.fase === 'pendiente' || cursor.fase === 'resto') &&
+          typeof cursor.id === 'string' &&
+          cursor.id.length > 0 &&
+          !cursor.id.includes('/') &&
+          typeof cursor.inicio === 'string' &&
+          Number.isFinite(Date.parse(cursor.inicio))
+        ) {
+          return cursor as CursorPorDefecto;
+        }
+      } catch {
+        // Un cursor inválido nunca cambia el ámbito del negocio (RN-46).
+      }
+      throw new BadRequestException(
+        'El cursor no es válido para este negocio.',
+      );
+    }
+    // Compatibilidad con los ids emitidos antes de introducir cursores estables.
+    const documento = await this.obtenerCursor(negocioId, texto);
+    const inicio = fechaAUtc(documento?.data()?.inicio);
+    if (!documento || !inicio)
+      throw new BadRequestException('El cursor no es válido.');
+    return {
+      negocioId,
+      fase:
+        this.estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE
+          ? 'pendiente'
+          : 'resto',
+      inicio: inicio.toISOString(),
+      id: documento.id,
+    };
   }
 
   private consulta(

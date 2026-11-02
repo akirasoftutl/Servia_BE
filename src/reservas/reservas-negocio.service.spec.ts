@@ -78,7 +78,7 @@ interface Filtro {
 interface EstadoConsulta {
   filtros: Filtro[];
   orden: { campo: string; direccion: 'asc' | 'desc' }[];
-  despues?: DocumentoFalso;
+  despues?: unknown[];
   limite?: number;
 }
 
@@ -120,33 +120,46 @@ function crearConsulta(
         filtros: [...estado.filtros, { campo, operador, valor }],
       });
     },
-    orderBy(campo: string, direccion: 'asc' | 'desc' = 'asc') {
+    orderBy(
+      campo: string | { toString(): string },
+      direccion: 'asc' | 'desc' = 'asc',
+    ) {
       return construir({
-        orden: [...estado.orden, { campo, direccion }],
+        orden: [...estado.orden, { campo: String(campo), direccion }],
       });
     },
-    startAfter(documento: DocumentoFalso) {
-      return construir({ despues: documento });
+    startAfter(...valores: unknown[]) {
+      return construir({ despues: valores });
     },
     limit(cantidad: number) {
       return construir({ limite: cantidad });
     },
     async get() {
       let resultado = seleccionar(documentos, estado.filtros);
-      for (const { campo, direccion } of estado.orden) {
-        resultado = [...resultado].sort(
-          (a, b) =>
-            comparar(a.data()?.[campo], b.data()?.[campo]) *
-            (direccion === 'desc' ? -1 : 1),
-        );
-      }
-      if (estado.despues) {
-        const indice = resultado.findIndex(
-          (documento) => documento.id === estado.despues!.id,
-        );
-        if (indice >= 0) {
-          resultado = resultado.slice(indice + 1);
+      const clave = (doc: DocumentoFalso, campo: string) =>
+        campo === '__name__' ? doc.id : doc.data()?.[campo];
+      const compararClaves = (doc: DocumentoFalso, valores: unknown[]) => {
+        for (const [indice, { campo, direccion }] of estado.orden.entries()) {
+          const orden = comparar(clave(doc, campo), valores[indice]);
+          if (orden) return orden * (direccion === 'desc' ? -1 : 1);
         }
+        return 0;
+      };
+      resultado = [...resultado].sort((a, b) =>
+        compararClaves(
+          a,
+          estado.orden.map(({ campo }) => clave(b, campo)),
+        ),
+      );
+      if (estado.despues) {
+        const primero = estado.despues[0];
+        const valores =
+          primero && typeof primero === 'object' && 'data' in primero
+            ? estado.orden.map(({ campo }) =>
+                clave(primero as DocumentoFalso, campo),
+              )
+            : estado.despues;
+        resultado = resultado.filter((doc) => compararClaves(doc, valores) > 0);
       }
       if (estado.limite !== undefined) {
         resultado = resultado.slice(0, estado.limite);
@@ -526,6 +539,59 @@ describe('ReservasNegocioService (MVP-22)', () => {
     expect(tercera.siguiente).toBeNull();
   });
 
+  it.each(['confirmada', 'rechazada', 'eliminada', 'movida'])(
+    'conserva la fase y las claves si la reserva cursor queda %s entre páginas',
+    async (cambio) => {
+      const datosP1 = {
+        estado: 'pendiente',
+        inicio: new Date('2026-11-02T13:00:00Z'),
+        venceEn: new Date('2026-11-02T12:30:00Z'),
+      };
+      const reservas = [
+        reserva('p1', datosP1),
+        reserva('p2', {
+          estado: 'pendiente',
+          inicio: new Date('2026-11-02T14:00:00Z'),
+          venceEn: new Date('2026-11-02T12:30:00Z'),
+        }),
+        reserva('p3', {
+          estado: 'pendiente',
+          inicio: new Date('2026-11-02T14:00:00Z'),
+          venceEn: new Date('2026-11-02T12:30:00Z'),
+        }),
+      ];
+      const { servicio } = preparar(reservas);
+      const primera = await servicio.listar(usuario, dto({ limite: 1 }));
+      expect(primera.items.map((item) => item.id)).toEqual(['p1']);
+      if (cambio === 'eliminada') reservas.splice(0, 1);
+      else if (cambio === 'movida')
+        reservas[0].data()!.inicio = new Date('2026-11-02T17:00:00Z');
+      else reservas[0].data()!.estado = cambio;
+      const segunda = await servicio.listar(
+        usuario,
+        dto({ limite: 1, cursor: primera.siguiente! }),
+      );
+      expect(segunda.items.map((item) => item.id)).toEqual(['p2']);
+      expect(segunda.siguiente).not.toBeNull();
+      const tercera = await servicio.listar(
+        usuario,
+        dto({ limite: 1, cursor: segunda.siguiente! }),
+      );
+      expect(tercera.items.map((item) => item.id)).toEqual(['p3']);
+    },
+  );
+
+  it.each([
+    'v1.no-es-json',
+    `v1.${Buffer.from(JSON.stringify({ negocioId: 'n2', fase: 'pendiente', inicio: '2026-11-02T13:00:00Z', id: 'ajena' })).toString('base64url')}`,
+    `v1.${Buffer.from(JSON.stringify({ negocioId: 'n1', fase: 'otra', inicio: 'invalido', id: 'p1' })).toString('base64url')}`,
+  ])('rechaza un cursor opaco inválido o ajeno: %s', async (cursor) => {
+    const { servicio } = preparar([]);
+    await expect(servicio.listar(usuario, dto({ cursor }))).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
   it('pagina Pendientes y luego el resto sin duplicados ni huecos', async () => {
     const { servicio } = preparar([
       reserva('p1', {
@@ -550,14 +616,14 @@ describe('ReservasNegocioService (MVP-22)', () => {
 
     const primera = await servicio.listar(usuario, dto({ limite: 2 }));
     expect(primera.items.map((item) => item.id)).toEqual(['p1', 'p2']);
-    expect(primera.siguiente).toBe('p2');
+    expect(primera.siguiente).toMatch(/^v1\./);
 
     const segunda = await servicio.listar(
       usuario,
       dto({ limite: 2, cursor: primera.siguiente! }),
     );
     expect(segunda.items.map((item) => item.id)).toEqual(['p3', 'c1']);
-    expect(segunda.siguiente).toBe('c1');
+    expect(segunda.siguiente).toMatch(/^v1\./);
 
     const tercera = await servicio.listar(
       usuario,

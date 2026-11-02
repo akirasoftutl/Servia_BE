@@ -90,7 +90,7 @@ export class ListarReservasNegocioDto {
   limite: number = 20;
 
   @ApiPropertyOptional({
-    description: 'Id de la última reserva de la página anterior.',
+    description: 'Cursor opaco devuelto en siguiente por la página anterior.',
   })
   @IsOptional()
   @IsString({ message: 'El cursor debe ser un texto.' })
