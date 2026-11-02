@@ -2707,6 +2707,193 @@ describe('NegociosService', () => {
       ).rejects.toThrow(NotFoundException);
     });
   });
+  describe('actualizarRecepcionReservas (MVP-12, Issue #37)', () => {
+    const usuarioNegocio: UsuarioAutenticado = {
+      uid: 'negocio-123',
+      tipo: 'negocio',
+    };
+
+    const usuarioCliente: UsuarioAutenticado = {
+      uid: 'cliente-456',
+      tipo: 'cliente',
+    };
+
+    it('pausa la recepción de reservas (aceptaReservas: false) sin alterar visible ni serviciosActivos', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        data: () => ({
+          nombre: 'Barbería El Bigote',
+          activo: true,
+          visible: true,
+          serviciosActivos: 3,
+          aceptaReservas: true,
+        }),
+      };
+
+      const updateMock = vi.fn().mockResolvedValue(undefined);
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                update: updateMock,
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.actualizarRecepcionReservas(usuarioNegocio, {
+        aceptaReservas: false,
+      });
+
+      expect(resultado).toEqual({ aceptaReservas: false });
+      expect(updateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          aceptaReservas: false,
+          actualizadoEn: expect.anything(),
+        }),
+      );
+      // Verifica que no se enviaron otros campos como visible o serviciosActivos
+      const camposActualizados = Object.keys(updateMock.mock.calls[0][0]);
+      expect(camposActualizados).toEqual(['aceptaReservas', 'actualizadoEn']);
+    });
+
+    it('reanuda la recepción de reservas (aceptaReservas: true)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        data: () => ({
+          nombre: 'Barbería El Bigote',
+          activo: true,
+          visible: true,
+          serviciosActivos: 3,
+          aceptaReservas: false,
+        }),
+      };
+
+      const updateMock = vi.fn().mockResolvedValue(undefined);
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                update: updateMock,
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.actualizarRecepcionReservas(usuarioNegocio, {
+        aceptaReservas: true,
+      });
+
+      expect(resultado).toEqual({ aceptaReservas: true });
+      expect(updateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          aceptaReservas: true,
+          actualizadoEn: expect.anything(),
+        }),
+      );
+    });
+
+    it('crea el documento con set si aún no existe en Firestore', async () => {
+      const mockNegocioDoc = {
+        exists: false,
+        data: () => null,
+      };
+
+      const setMock = vi.fn().mockResolvedValue(undefined);
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                set: setMock,
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      const resultado = await servicio.actualizarRecepcionReservas(usuarioNegocio, {
+        aceptaReservas: false,
+      });
+
+      expect(resultado).toEqual({ aceptaReservas: false });
+      expect(setMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          uidDueno: 'negocio-123',
+          aceptaReservas: false,
+        }),
+      );
+    });
+
+    it('lanza 403 Forbidden si la cuenta es de tipo cliente (RN-07)', async () => {
+      const servicio = new NegociosService({} as unknown as FirebaseService);
+
+      await expect(
+        servicio.actualizarRecepcionReservas(usuarioCliente, {
+          aceptaReservas: false,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('lanza 403 Forbidden si el negocio está desactivado (activo: false) (RN-08)', async () => {
+      const mockNegocioDoc = {
+        exists: true,
+        data: () => ({
+          nombre: 'Negocio Inactivo',
+          activo: false,
+        }),
+      };
+
+      const fakeFirestore = {
+        collection: vi.fn((colName: string) => {
+          if (colName === 'negocios') {
+            return {
+              doc: vi.fn(() => ({
+                get: vi.fn().mockResolvedValue(mockNegocioDoc),
+              })),
+            };
+          }
+          return {};
+        }),
+      };
+
+      const servicio = new NegociosService({
+        firestore: () => fakeFirestore,
+      } as unknown as FirebaseService);
+
+      await expect(
+        servicio.actualizarRecepcionReservas(usuarioNegocio, {
+          aceptaReservas: false,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
   describe('Bloqueos (MVP-11, Issue #36)', () => {
     const usuarioNegocio: UsuarioAutenticado = {
       uid: 'negocio-123',
