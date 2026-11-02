@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -15,6 +16,7 @@ import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiParam,
@@ -22,11 +24,18 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { Publico, SoloNegocio, UsuarioActual } from '../comun/auth/decoradores.js';
+import {
+  Publico,
+  SoloNegocio,
+  UsuarioActual,
+} from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
+import { ActualizarHorarioDto } from './dto/actualizar-horario.dto.js';
+import { ConfirmarHorarioQueryDto } from './dto/confirmar-horario-query.dto.js';
 import { CrearServicioDto } from './dto/crear-servicio.dto.js';
 import { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
+import { RespuestaHorarioDto } from './dto/respuesta-horario.dto.js';
 import { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
 import { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
@@ -35,6 +44,10 @@ import {
   RespuestaDetalleServicioPublicoDto,
   RespuestaServicioPublicoDto,
 } from './dto/respuesta-servicio-publico.dto.js';
+import { CrearBloqueoDto } from './dto/crear-bloqueo.dto.js';
+import { RespuestaBloqueoDto } from './dto/respuesta-bloqueo.dto.js';
+import { RespuestaConflictoBloqueoDto } from './dto/respuesta-conflicto-bloqueo.dto.js';
+import { RespuestaConflictoHorarioDto } from './dto/respuesta-conflicto-horario.dto.js';
 import { NegociosService } from './negocios.service.js';
 
 @ApiTags('negocios')
@@ -154,6 +167,155 @@ export class NegociosController {
     return this.negociosService.listarMisServicios(usuario, filtro);
   }
 
+  @Get('mio/horario')
+  @ApiOperation({
+    summary:
+      'Consultar el horario de atención semanal del negocio propio (MVP-10)',
+    description:
+      'Devuelve { configurado, dias }. Si el negocio todavía no ha guardado su horario, configurado es false y dias es null. Cada día es { abre, cierra } en hora local del negocio o null si es de descanso (RN-25, RN-26, RN-27).',
+  })
+  @ApiOkResponse({
+    description: 'Horario semanal consultado exitosamente.',
+    type: RespuestaHorarioDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async obtenerHorarioMio(
+    @UsuarioActual() usuario?: UsuarioAutenticado,
+  ): Promise<RespuestaHorarioDto> {
+    return this.negociosService.obtenerHorarioMio(usuario);
+  }
+
+  @Put('mio/horario')
+  @ApiOperation({
+    summary:
+      'Guardar el horario de atención semanal del negocio propio (MVP-10)',
+    description:
+      'Recibe los 7 días (lunes a domingo). Cada día es { abre, cierra } en formato HH:mm o null si es de descanso. Valida que cierre sea posterior a abre y responde 400 indicando el día que falla. Si el nuevo horario deja fuera reservas pendientes o confirmadas futuras, responde 409 sin guardar; con ?confirmar=true guarda el horario y no modifica las reservas. Actualiza tieneHorario en negocios/{uid} (RN-25, RN-26, RN-27, RN-28, RN-34).',
+  })
+  @ApiOkResponse({
+    description: 'Horario semanal guardado exitosamente.',
+    type: RespuestaHorarioDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Falta alguno de los 7 días, una hora no tiene formato HH:mm o el cierre no es posterior a la apertura. La respuesta incluye el día que falla.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: Hay reservas pendientes o confirmadas que quedarían fuera del nuevo horario. Devuelve la lista de reservas y no guarda nada.',
+    type: RespuestaConflictoHorarioDto,
+  })
+  async actualizarHorarioMio(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: ActualizarHorarioDto,
+    @Query() query: ConfirmarHorarioQueryDto,
+  ): Promise<RespuestaHorarioDto> {
+    return this.negociosService.actualizarHorarioMio(
+      usuario,
+      dto,
+      query.confirmar === true,
+    );
+  }
+
+  @Post('mio/bloqueos')
+  @ApiOperation({
+    summary: 'Crear un bloqueo de fecha u horario (MVP-11)',
+    description:
+      'Bloquea una fecha completa, un rango de fechas o un intervalo de horas dentro de un día para no recibir reservas (RN-32, RN-33, RN-34). Convierte el horario local (zonaHoraria) a UTC. Si hay reservas pendientes o confirmadas que se traslapen, responde 409 y no crea el bloqueo.',
+  })
+  @ApiCreatedResponse({
+    description: 'Bloqueo creado exitosamente.',
+    type: RespuestaBloqueoDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Parámetros inválidos, fechaFin anterior a fechaInicio, horas incompletas o invertidas, horas en más de una fecha, o el período termina en el pasado.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: El período solicitado se traslapa con reservas activas (pendientes o confirmadas).',
+    type: RespuestaConflictoBloqueoDto,
+  })
+  async crearBloqueo(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: CrearBloqueoDto,
+  ): Promise<RespuestaBloqueoDto> {
+    return this.negociosService.crearBloqueo(usuario, dto);
+  }
+
+  @Get('mio/bloqueos')
+  @ApiOperation({
+    summary: 'Listar bloqueos activos vigentes del negocio propio (MVP-11)',
+    description:
+      'Devuelve los bloqueos activos que todavía no terminan, ordenados cronológicamente por inicio.',
+  })
+  @ApiOkResponse({
+    description: 'Lista de bloqueos activos obtenida exitosamente.',
+    type: [RespuestaBloqueoDto],
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async listarMisBloqueos(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+  ): Promise<RespuestaBloqueoDto[]> {
+    return this.negociosService.listarMisBloqueos(usuario);
+  }
+
+  @Delete('mio/bloqueos/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Quitar un bloqueo del negocio propio (MVP-11)',
+    description:
+      'Desactiva el bloqueo indicado (activo: false, actualizadoEn: serverTimestamp). Si no existe en el negocio del token responde 404.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador del bloqueo en Firestore',
+    example: 'blk_123456789',
+  })
+  @ApiNoContentResponse({
+    description: 'Bloqueo quitado exitosamente (204 No Content).',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiNotFoundResponse({
+    description: '404: El bloqueo no existe en el negocio autenticado.',
+  })
+  async quitarBloqueo(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+  ): Promise<void> {
+    return this.negociosService.quitarBloqueo(usuario, id);
+  }
+
   @Publico()
   @Get(':id')
   @ApiOperation({
@@ -192,7 +354,8 @@ export class NegociosController {
     example: 'yU871kLm90PqRstUvwXyz',
   })
   @ApiOkResponse({
-    description: 'Lista de servicios activos del negocio obtenida exitosamente.',
+    description:
+      'Lista de servicios activos del negocio obtenida exitosamente.',
     type: [RespuestaServicioPublicoDto],
   })
   @ApiNotFoundResponse({
