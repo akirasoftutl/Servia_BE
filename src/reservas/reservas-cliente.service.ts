@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   ServiceUnavailableException,
   UnauthorizedException,
@@ -52,59 +53,71 @@ export class ReservasClienteService {
     const db = this.firebase.firestore();
     const reservaRef = db.collection('reservas').doc();
 
-    return db.runTransaction(async (tx) => {
-      const ahora = new Date();
-      const { servicioRef, servicio, fin } =
-        await this.disponibilidad.comprobarInicioEnTransaccion(
-          tx,
-          db,
-          dto.negocioId,
-          dto.servicioId,
-          inicio,
-          ahora,
+    try {
+      return await db.runTransaction(async (tx) => {
+        const ahora = new Date();
+        const { servicioRef, servicio, fin } =
+          await this.disponibilidad.comprobarInicioEnTransaccion(
+            tx,
+            db,
+            dto.negocioId,
+            dto.servicioId,
+            inicio,
+            ahora,
+          );
+        const folio = await this.folioUnico(tx, db);
+        // RN-57: vence a las 2 horas o a la hora de inicio, lo que pase primero.
+        const venceEn = new Date(
+          Math.min(ahora.getTime() + PLAZO_RESPUESTA_MS, inicio.getTime()),
         );
-      const folio = await this.folioUnico(tx, db);
-      // RN-57: vence a las 2 horas o a la hora de inicio, lo que pase primero.
-      const venceEn = new Date(
-        Math.min(ahora.getTime() + PLAZO_RESPUESTA_MS, inicio.getTime()),
-      );
 
-      tx.create(reservaRef, {
-        folio,
-        clienteUid,
-        negocioId: dto.negocioId,
-        // MVP-09: copia del servicio en este momento.
-        servicio,
-        inicio,
-        fin,
-        estado: 'pendiente', // RN-55
-        observaciones: dto.observaciones || null,
-        venceEn,
-        creadaEn: ahora,
-        actualizadaEn: ahora,
-      });
-      // D6: un servicio con reservas ya no se puede eliminar.
-      tx.update(servicioRef, { tuvoReservas: true });
-      // Candado por negocio (D3, RN-40): toda solicitud escribe el documento
-      // del negocio que ya leyó, así Firestore serializa las solicitudes del
-      // mismo negocio aunque sean de servicios distintos, sin depender de que
-      // bloquee el rango de la consulta de reservas. Solo toca `actualizadoEn`,
-      // que el documento ya tiene; no cambia perfilCompleto ni visible.
-      tx.update(db.collection('negocios').doc(dto.negocioId), {
-        actualizadoEn: FieldValue.serverTimestamp(),
-      });
+        tx.create(reservaRef, {
+          folio,
+          clienteUid,
+          negocioId: dto.negocioId,
+          // MVP-09: copia del servicio en este momento.
+          servicio,
+          inicio,
+          fin,
+          estado: 'pendiente', // RN-55
+          observaciones: dto.observaciones || null,
+          venceEn,
+          creadaEn: ahora,
+          actualizadaEn: ahora,
+        });
+        // D6: un servicio con reservas ya no se puede eliminar.
+        tx.update(servicioRef, { tuvoReservas: true });
+        // Candado por negocio (D3, RN-40): toda solicitud escribe el documento
+        // del negocio que ya leyó, así Firestore serializa las solicitudes del
+        // mismo negocio aunque sean de servicios distintos, sin depender de que
+        // bloquee el rango de la consulta de reservas. Solo toca `actualizadoEn`,
+        // que el documento ya tiene; no cambia perfilCompleto ni visible.
+        tx.update(db.collection('negocios').doc(dto.negocioId), {
+          actualizadoEn: FieldValue.serverTimestamp(),
+        });
 
-      return {
-        id: reservaRef.id,
-        folio,
-        estado: 'pendiente' as const,
-        inicio: inicio.toISOString(),
-        fin: fin.toISOString(),
-        precio: servicio.precio,
-        duracionMin: servicio.duracionMin,
-        venceEn: venceEn.toISOString(),
-      };
-    });
+        return {
+          id: reservaRef.id,
+          folio,
+          estado: 'pendiente' as const,
+          inicio: inicio.toISOString(),
+          fin: fin.toISOString(),
+          precio: servicio.precio,
+          duracionMin: servicio.duracionMin,
+          venceEn: venceEn.toISOString(),
+        };
+      });
+    } catch (error) {
+      // Firestore reintenta la transacción unas cuantas veces; si la contención
+      // no se resuelve falla con ABORTED. Para el cliente es un horario que no
+      // pudo apartarse: 409 en lugar de 500.
+      if (esTransaccionAbortada(error)) {
+        throw new ConflictException(
+          'El horario elegido ya no está disponible. Elige otro horario.',
+        );
+      }
+      throw error;
+    }
   }
 
   /** Busca un folio que ninguna reserva tenga, dentro de la transacción. */
@@ -122,4 +135,10 @@ export class ReservasClienteService {
       'No se pudo generar el folio de la reserva. Intenta de nuevo.',
     );
   }
+}
+
+/** Código gRPC ABORTED (10) con el que Firestore agota los reintentos. */
+function esTransaccionAbortada(error: unknown): boolean {
+  const codigo = (error as { code?: unknown } | null)?.code;
+  return codigo === 10 || codigo === 'aborted' || codigo === 'ABORTED';
 }

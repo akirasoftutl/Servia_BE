@@ -5,7 +5,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FirestoreEnMemoria } from '../../test/firestore-en-memoria.js';
+import {
+  ErrorTransaccionAbortada,
+  FirestoreEnMemoria,
+} from '../../test/firestore-en-memoria.js';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
 import type { HoraDisponibilidadDto } from '../negocios/dto/respuesta-disponibilidad.dto.js';
@@ -400,6 +403,44 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
     await expect(
       servicio.crear(cliente('c2'), solicitud()),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('responde 409 si Firestore agota los reintentos de la transacción (ABORTED)', async () => {
+    const { db, servicio, reservas } = preparar();
+    vi.spyOn(db, 'runTransaction').mockRejectedValue(
+      new ErrorTransaccionAbortada(),
+    );
+    await expect(servicio.crear(cliente(), solicitud())).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(reservas()).toHaveLength(0);
+  });
+
+  it('no convierte en 409 otros errores de Firestore', async () => {
+    const { db, servicio } = preparar();
+    const otro = Object.assign(new Error('no disponible'), { code: 14 });
+    vi.spyOn(db, 'runTransaction').mockRejectedValue(otro);
+    await expect(servicio.crear(cliente(), solicitud())).rejects.toBe(otro);
+  });
+
+  it('con contención en el doc del negocio reintenta y crea la reserva', async () => {
+    const { db, servicio, reservas } = preparar();
+    // Otra escritura sobre el negocio entre la lectura y la confirmación.
+    const original = db.runTransaction.bind(db);
+    let interferir = true;
+    vi.spyOn(db, 'runTransaction').mockImplementation((operacion) =>
+      original(async (tx) => {
+        const resultado = await operacion(tx);
+        if (interferir) {
+          interferir = false;
+          db.sembrar('negocios/n1', { ...db.almacen.get('negocios/n1') });
+        }
+        return resultado;
+      }),
+    );
+    await servicio.crear(cliente(), solicitud());
+    expect(db.intentos).toBe(2);
+    expect(reservas()).toHaveLength(1);
   });
 
   it('genera un folio único: si el candidato ya existe, prueba otro', async () => {
