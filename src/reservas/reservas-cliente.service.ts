@@ -1,0 +1,144 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { FieldValue } from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
+import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import type { CrearReservaDto } from './dto/crear-reserva.dto.js';
+import type { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
+import { generarFolio } from './folio.util.js';
+
+/** RN-57: el negocio tiene hasta 2 horas para responder. */
+const PLAZO_RESPUESTA_MS = 2 * 60 * 60 * 1000;
+const INTENTOS_FOLIO = 5;
+
+/**
+ * Solicitud de reserva del cliente (MVP-18).
+ *
+ * La verificación de disponibilidad (RN-31, RN-40) y la creación de la reserva
+ * ocurren en la misma transacción de Firestore: si dos clientes piden el mismo
+ * horario a la vez, solo una transacción lo toma y la otra recibe 409.
+ */
+@Injectable()
+export class ReservasClienteService {
+  /** Generador del folio candidato; las pruebas lo sustituyen. */
+  generarFolio: () => string = () => generarFolio();
+
+  constructor(
+    private readonly firebase: FirebaseService,
+    private readonly disponibilidad: DisponibilidadService,
+  ) {}
+
+  async crear(
+    usuario: UsuarioAutenticado | undefined,
+    dto: CrearReservaDto,
+  ): Promise<RespuestaReservaCreadaDto> {
+    // RN-03/RN-35: el cliente sale del token, nunca del cuerpo.
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    const inicio = new Date(dto.inicio);
+    if (Number.isNaN(inicio.getTime())) {
+      throw new BadRequestException('La fecha y hora de inicio no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const reservaRef = db.collection('reservas').doc();
+
+    try {
+      return await db.runTransaction(async (tx) => {
+        const ahora = new Date();
+        const { servicioRef, servicio, fin } =
+          await this.disponibilidad.comprobarInicioEnTransaccion(
+            tx,
+            db,
+            dto.negocioId,
+            dto.servicioId,
+            inicio,
+            ahora,
+          );
+        const folio = await this.folioUnico(tx, db);
+        // RN-57: vence a las 2 horas o a la hora de inicio, lo que pase primero.
+        const venceEn = new Date(
+          Math.min(ahora.getTime() + PLAZO_RESPUESTA_MS, inicio.getTime()),
+        );
+
+        tx.create(reservaRef, {
+          folio,
+          clienteUid,
+          negocioId: dto.negocioId,
+          // MVP-09: copia del servicio en este momento.
+          servicio,
+          inicio,
+          fin,
+          estado: 'pendiente', // RN-55
+          observaciones: dto.observaciones || null,
+          venceEn,
+          creadaEn: ahora,
+          actualizadaEn: ahora,
+        });
+        // D6: un servicio con reservas ya no se puede eliminar.
+        tx.update(servicioRef, { tuvoReservas: true });
+        // Candado por negocio (D3, RN-40): toda solicitud escribe el documento
+        // del negocio que ya leyó, así Firestore serializa las solicitudes del
+        // mismo negocio aunque sean de servicios distintos, sin depender de que
+        // bloquee el rango de la consulta de reservas. Solo toca `actualizadoEn`,
+        // que el documento ya tiene; no cambia perfilCompleto ni visible.
+        tx.update(db.collection('negocios').doc(dto.negocioId), {
+          actualizadoEn: FieldValue.serverTimestamp(),
+        });
+
+        return {
+          id: reservaRef.id,
+          folio,
+          estado: 'pendiente' as const,
+          inicio: inicio.toISOString(),
+          fin: fin.toISOString(),
+          precio: servicio.precio,
+          duracionMin: servicio.duracionMin,
+          venceEn: venceEn.toISOString(),
+        };
+      });
+    } catch (error) {
+      // Firestore reintenta la transacción unas cuantas veces; si la contención
+      // no se resuelve falla con ABORTED. Para el cliente es un horario que no
+      // pudo apartarse: 409 en lugar de 500.
+      if (esTransaccionAbortada(error)) {
+        throw new ConflictException(
+          'El horario elegido ya no está disponible. Elige otro horario.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** Busca un folio que ninguna reserva tenga, dentro de la transacción. */
+  private async folioUnico(tx: Transaction, db: Firestore): Promise<string> {
+    for (let intento = 0; intento < INTENTOS_FOLIO; intento++) {
+      const folio = this.generarFolio();
+      const existentes = await tx.get(
+        db.collection('reservas').where('folio', '==', folio).limit(1),
+      );
+      if (existentes.empty) {
+        return folio;
+      }
+    }
+    throw new ServiceUnavailableException(
+      'No se pudo generar el folio de la reserva. Intenta de nuevo.',
+    );
+  }
+}
+
+/** Código gRPC ABORTED (10) con el que Firestore agota los reintentos. */
+function esTransaccionAbortada(error: unknown): boolean {
+  const codigo = (error as { code?: unknown } | null)?.code;
+  return codigo === 10 || codigo === 'aborted' || codigo === 'ABORTED';
+}

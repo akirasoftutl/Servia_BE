@@ -14,6 +14,6 @@ import { NegociosService } from './negocios.service.js';
     NegociosPublicosController,
   ],
   providers: [NegociosService, NegociosPublicosService, DisponibilidadService],
-  exports: [NegociosService],
+  exports: [NegociosService, DisponibilidadService],
 })
 export class NegociosModule {}

@@ -1,9 +1,16 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { Firestore } from 'firebase-admin/firestore';
+import type {
+  DocumentData,
+  DocumentReference,
+  Firestore,
+  Query,
+  Transaction,
+} from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { normalizarZonaHoraria, horaAMinutos } from './horario-tiempo.util.js';
 import {
@@ -16,6 +23,7 @@ import {
   fechaLocalTexto,
   minutosAHora,
   nombreDiaSemana,
+  partesFechaLocalConSegundos,
   sumarDias,
   ventanaDeFechas,
 } from './disponibilidad-tiempo.util.js';
@@ -32,6 +40,19 @@ interface IntervaloUtc {
 interface IntervaloHorario {
   abre: number;
   cierra: number;
+}
+
+/** Resultado de comprobar un inicio libre dentro de una transacción. */
+export interface InicioComprobado {
+  servicioRef: DocumentReference;
+  /** Copia del servicio en este momento (MVP-09: precio y duración congelados). */
+  servicio: {
+    id: string;
+    nombre: string;
+    precio: number;
+    duracionMin: number;
+  };
+  fin: Date;
 }
 
 const ESTADOS_QUE_OCUPAN_HORARIO = new Set(['pendiente', 'confirmada']);
@@ -282,6 +303,137 @@ export class DisponibilidadService {
   }
 
   /**
+   * Comprueba, dentro de una transacción de Firestore, que `inicio` sea un
+   * horario libre para el servicio (RN-31, RN-40). Todas las lecturas pasan por
+   * `tx.get`, así que la verificación y la escritura de la reserva quedan en la
+   * misma transacción y dos solicitudes simultáneas no pueden tomar el mismo
+   * horario. Usa el mismo cálculo que `consultar`: horario semanal, rejilla de
+   * 30 minutos, el servicio completo cabe (RN-28), bloqueos activos (RN-33,
+   * RN-34), Pendientes no vencidas y Confirmadas ocupan (RN-41, D2) y zona
+   * horaria del negocio.
+   *
+   * - 404 si el negocio no existe, no es visible o está inactivo, o si el
+   *   servicio no existe o está inactivo.
+   * - 400 si `inicio` ya pasó o cae fuera de los próximos 30 días.
+   * - 409 si el negocio pausó las reservas o el horario no está libre.
+   */
+  async comprobarInicioEnTransaccion(
+    tx: Transaction,
+    db: Firestore,
+    negocioId: string,
+    servicioId: string,
+    inicio: Date,
+    ahora: Date,
+  ): Promise<InicioComprobado> {
+    const negocioRef = db.collection('negocios').doc(negocioId);
+    const negocioDoc = await tx.get(negocioRef);
+    const datosNegocio = negocioDoc.exists ? (negocioDoc.data() ?? {}) : null;
+    if (
+      !datosNegocio ||
+      datosNegocio.visible !== true ||
+      datosNegocio.activo === false
+    ) {
+      throw new NotFoundException(
+        'Negocio no encontrado o no está disponible.',
+      );
+    }
+
+    const servicioRef = negocioRef.collection('servicios').doc(servicioId);
+    const servicioDoc = await tx.get(servicioRef);
+    const datosServicio = servicioDoc.exists
+      ? (servicioDoc.data() ?? {})
+      : null;
+    if (!datosServicio || datosServicio.activo !== true) {
+      throw new NotFoundException(
+        'Servicio no encontrado o no está disponible.',
+      );
+    }
+
+    const zonaHoraria = normalizarZonaHoraria(
+      datosNegocio.zonaHoraria as string | undefined,
+    );
+    if (inicio.getTime() <= ahora.getTime()) {
+      throw new BadRequestException('La hora de inicio ya pasó.');
+    }
+    const hoy = fechaLocalTexto(ahora, zonaHoraria);
+    const fecha = fechaLocalTexto(inicio, zonaHoraria);
+    this.validarFechaSolicitada(
+      fecha,
+      hoy,
+      sumarDias(hoy, DIAS_VENTANA_DISPONIBILIDAD - 1),
+    );
+
+    // RN-13/RN-14: con las reservas pausadas no se aceptan solicitudes.
+    if (datosNegocio.aceptaReservas === false) {
+      throw new ConflictException(
+        'El negocio no está recibiendo reservas por ahora.',
+      );
+    }
+
+    const horarioDoc = await tx.get(
+      negocioRef.collection('horario').doc('semana'),
+    );
+    const datosHorario = horarioDoc.exists ? (horarioDoc.data() ?? {}) : {};
+    const bloqueos = intervalosBloqueosActivos(
+      (await tx.get(this.consultaBloqueosActivos(db, negocioId))).docs.map(
+        (doc) => doc.data(),
+      ),
+    );
+    const reservas = intervalosReservasOcupadas(
+      (
+        await tx.get(
+          this.consultaReservasDelRango(
+            db,
+            negocioId,
+            fecha,
+            diaSiguienteIso(fecha),
+            zonaHoraria,
+          ),
+        )
+      ).docs.map((doc) => doc.data()),
+      ahora,
+    );
+
+    const duracionMin = Number(datosServicio.duracionMin);
+    const { hora, minuto } = partesFechaLocalConSegundos(inicio, zonaHoraria);
+    const horaLocal = minutosAHora(hora * 60 + minuto);
+    const esInicioDeLaRejilla =
+      fechaLocalAUtcConZonaNormalizada(
+        fecha,
+        horaLocal,
+        zonaHoraria,
+      ).getTime() === inicio.getTime();
+    const libre =
+      esInicioDeLaRejilla &&
+      this.calcularHorarios(
+        fecha,
+        datosHorario,
+        duracionMin,
+        zonaHoraria,
+        reservas,
+        bloqueos,
+        ahora,
+      ).some((horario) => horario.hora === horaLocal && horario.disponible);
+
+    if (!libre) {
+      throw new ConflictException(
+        'El horario elegido ya no está disponible. Elige otro horario.',
+      );
+    }
+
+    return {
+      servicioRef,
+      servicio: {
+        id: servicioId,
+        nombre: String(datosServicio.nombre ?? ''),
+        precio: Number(datosServicio.precio ?? 0),
+        duracionMin,
+      },
+      fin: new Date(inicio.getTime() + duracionMin * 60_000),
+    };
+  }
+
+  /**
    * Obtiene las reservas pendientes y confirmadas que empiezan dentro del
    * rango consultado. El filtro por estado se hace en memoria para no requerir
    * un índice compuesto adicional.
@@ -294,6 +446,26 @@ export class DisponibilidadService {
     zonaHoraria: string,
     ahora: Date,
   ): Promise<IntervaloUtc[]> {
+    const snapshot = await this.consultaReservasDelRango(
+      db,
+      negocioId,
+      desdeFecha,
+      hastaFechaExclusiva,
+      zonaHoraria,
+    ).get();
+    return intervalosReservasOcupadas(
+      snapshot.docs.map((doc) => doc.data()),
+      ahora,
+    );
+  }
+
+  private consultaReservasDelRango(
+    db: Firestore,
+    negocioId: string,
+    desdeFecha: string,
+    hastaFechaExclusiva: string,
+    zonaHoraria: string,
+  ): Query {
     const desde = fechaLocalAUtcConZonaNormalizada(
       desdeFecha,
       '00:00',
@@ -305,33 +477,11 @@ export class DisponibilidadService {
       zonaHoraria,
     );
 
-    const snapshot = await db
+    return db
       .collection('reservas')
       .where('negocioId', '==', negocioId)
       .where('inicio', '>=', desde)
-      .where('inicio', '<', hasta)
-      .get();
-
-    return snapshot.docs
-      .map((doc) => doc.data())
-      .filter((datos) => {
-        if (!ESTADOS_QUE_OCUPAN_HORARIO.has(String(datos.estado ?? ''))) {
-          return false;
-        }
-        // RN-41/RN-57/RN-58: liberar al vencer aunque la tarea aún no haya corrido.
-        const venceEn = fechaAUtcDateONull(datos.venceEn);
-        return datos.estado !== 'pendiente' || !venceEn || venceEn > ahora;
-      })
-      .map((datos) => ({
-        inicio: fechaAUtcDateONull(datos.inicio),
-        fin: fechaAUtcDateONull(datos.fin),
-      }))
-      .filter(
-        (intervalo): intervalo is IntervaloUtc =>
-          intervalo.inicio !== null &&
-          intervalo.fin !== null &&
-          intervalo.fin.getTime() > intervalo.inicio.getTime(),
-      );
+      .where('inicio', '<', hasta);
   }
 
   /**
@@ -342,25 +492,63 @@ export class DisponibilidadService {
     db: Firestore,
     negocioId: string,
   ): Promise<IntervaloUtc[]> {
-    const snapshot = await db
+    const snapshot = await this.consultaBloqueosActivos(db, negocioId).get();
+    return intervalosBloqueosActivos(snapshot.docs.map((doc) => doc.data()));
+  }
+
+  private consultaBloqueosActivos(db: Firestore, negocioId: string): Query {
+    return db
       .collection('negocios')
       .doc(negocioId)
       .collection('bloqueos')
-      .where('activo', '==', true)
-      .get();
+      .where('activo', '==', true);
+  }
+}
 
-    return snapshot.docs
-      .map((doc) => doc.data())
+function intervalosValidos(
+  intervalos: Array<{ inicio: Date | null; fin: Date | null }>,
+): IntervaloUtc[] {
+  return intervalos.filter(
+    (intervalo): intervalo is IntervaloUtc =>
+      intervalo.inicio !== null &&
+      intervalo.fin !== null &&
+      intervalo.fin.getTime() > intervalo.inicio.getTime(),
+  );
+}
+
+/**
+ * Intervalos de las reservas que ocupan horario: Confirmadas y Pendientes no
+ * vencidas. RN-41/RN-57/RN-58: una Pendiente con `venceEn` pasado libera el
+ * horario aunque la tarea de vencimiento aún no haya corrido.
+ */
+function intervalosReservasOcupadas(
+  reservas: DocumentData[],
+  ahora: Date,
+): IntervaloUtc[] {
+  return intervalosValidos(
+    reservas
+      .filter((datos) => {
+        if (!ESTADOS_QUE_OCUPAN_HORARIO.has(String(datos.estado ?? ''))) {
+          return false;
+        }
+        const venceEn = fechaAUtcDateONull(datos.venceEn);
+        return datos.estado !== 'pendiente' || !venceEn || venceEn > ahora;
+      })
+      .map((datos) => ({
+        inicio: fechaAUtcDateONull(datos.inicio),
+        fin: fechaAUtcDateONull(datos.fin),
+      })),
+  );
+}
+
+/** Intervalos de los bloqueos activos con fechas válidas. */
+function intervalosBloqueosActivos(bloqueos: DocumentData[]): IntervaloUtc[] {
+  return intervalosValidos(
+    bloqueos
       .filter((datos) => datos.activo === true)
       .map((datos) => ({
         inicio: fechaAUtcDateONull(datos.inicio),
         fin: fechaAUtcDateONull(datos.fin),
-      }))
-      .filter(
-        (intervalo): intervalo is IntervaloUtc =>
-          intervalo.inicio !== null &&
-          intervalo.fin !== null &&
-          intervalo.fin.getTime() > intervalo.inicio.getTime(),
-      );
-  }
+      })),
+  );
 }
