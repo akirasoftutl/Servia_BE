@@ -2,7 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
 import {
-  fechaLocalAUtc,
+  fechaLocalAUtcConZonaNormalizada,
 } from './disponibilidad-tiempo.util.js';
 import { DisponibilidadService } from './disponibilidad.service.js';
 import type {
@@ -215,8 +215,8 @@ describe('DisponibilidadService', () => {
         {
           negocioId: 'n1',
           estado: 'pendiente',
-          inicio: fechaLocalAUtc('2026-11-02', '10:00'),
-          fin: fechaLocalAUtc('2026-11-02', '11:00'),
+          inicio: fechaLocalAUtcConZonaNormalizada('2026-11-02', '10:00'),
+          fin: fechaLocalAUtcConZonaNormalizada('2026-11-02', '11:00'),
         },
       ],
     });
@@ -238,8 +238,8 @@ describe('DisponibilidadService', () => {
         {
           negocioId: 'n1',
           estado: 'confirmada',
-          inicio: fechaLocalAUtc('2026-11-02', '10:00'),
-          fin: fechaLocalAUtc('2026-11-02', '11:00'),
+          inicio: fechaLocalAUtcConZonaNormalizada('2026-11-02', '10:00'),
+          fin: fechaLocalAUtcConZonaNormalizada('2026-11-02', '11:00'),
         },
       ],
     });
@@ -259,8 +259,8 @@ describe('DisponibilidadService', () => {
           {
             negocioId: 'n1',
             estado,
-            inicio: fechaLocalAUtc('2026-11-02', '10:00'),
-            fin: fechaLocalAUtc('2026-11-02', '11:00'),
+            inicio: fechaLocalAUtcConZonaNormalizada('2026-11-02', '10:00'),
+            fin: fechaLocalAUtcConZonaNormalizada('2026-11-02', '11:00'),
           },
         ],
       });
@@ -278,8 +278,8 @@ describe('DisponibilidadService', () => {
       bloqueos: [
         {
           activo: true,
-          inicio: fechaLocalAUtc('2026-11-02', '13:00'),
-          fin: fechaLocalAUtc('2026-11-02', '15:00'),
+          inicio: fechaLocalAUtcConZonaNormalizada('2026-11-02', '13:00'),
+          fin: fechaLocalAUtcConZonaNormalizada('2026-11-02', '15:00'),
         },
       ],
     });
@@ -300,8 +300,8 @@ describe('DisponibilidadService', () => {
       bloqueos: [
         {
           activo: false,
-          inicio: fechaLocalAUtc('2026-11-02', '13:00'),
-          fin: fechaLocalAUtc('2026-11-02', '15:00'),
+          inicio: fechaLocalAUtcConZonaNormalizada('2026-11-02', '13:00'),
+          fin: fechaLocalAUtcConZonaNormalizada('2026-11-02', '15:00'),
         },
       ],
     });
@@ -318,8 +318,8 @@ describe('DisponibilidadService', () => {
       bloqueos: [
         {
           activo: true,
-          inicio: fechaLocalAUtc('2026-11-02', '00:00'),
-          fin: fechaLocalAUtc('2026-11-02', '23:59'),
+          inicio: fechaLocalAUtcConZonaNormalizada('2026-11-02', '00:00'),
+          fin: fechaLocalAUtcConZonaNormalizada('2026-11-02', '23:59'),
         },
       ],
     });
@@ -343,8 +343,8 @@ describe('DisponibilidadService', () => {
         {
           negocioId: 'n1',
           estado: 'pendiente',
-          inicio: fechaLocalAUtc('2026-11-02', '08:00'),
-          fin: fechaLocalAUtc('2026-11-02', '19:00'),
+          inicio: fechaLocalAUtcConZonaNormalizada('2026-11-02', '08:00'),
+          fin: fechaLocalAUtcConZonaNormalizada('2026-11-02', '19:00'),
         },
       ],
     });

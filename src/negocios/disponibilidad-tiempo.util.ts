@@ -4,7 +4,10 @@
  * AAAA-MM-DD y con instantes UTC para comparar contra Firestore.
  */
 
-export const ZONA_HORARIA_PREDETERMINADA = 'America/Mexico_City';
+import {
+  ZONA_HORARIA_PREDETERMINADA,
+  normalizarZonaHoraria,
+} from './horario-tiempo.util.js';
 
 /** Cantidad de días que cubre la ventana pública de disponibilidad. */
 export const DIAS_VENTANA_DISPONIBILIDAD = 30;
@@ -24,7 +27,7 @@ export const DIAS_SEMANA = [
 
 export type NombreDiaSemana = (typeof DIAS_SEMANA)[number];
 
-export interface PartesFechaLocal {
+export interface PartesFechaLocalConSegundos {
   anio: number;
   mes: number;
   dia: number;
@@ -36,8 +39,9 @@ export interface PartesFechaLocal {
 /**
  * Valida si una cadena tiene el formato AAAA-MM-DD y corresponde a una fecha
  * real del calendario (por ejemplo, rechaza 2026-02-30).
+ * A diferencia de bloqueos, rechaza entradas no textuales antes de coercionarlas.
  */
-export function esFechaValida(fechaStr: string): boolean {
+export function esFechaTextoValida(fechaStr: string): boolean {
   if (typeof fechaStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(fechaStr)) {
     return false;
   }
@@ -52,8 +56,9 @@ export function esFechaValida(fechaStr: string): boolean {
 
 /**
  * Devuelve la fecha del día siguiente en formato AAAA-MM-DD.
+ * Conserva cuatro dígitos en el año, también antes del año 1000.
  */
-export function diaSiguiente(fechaStr: string): string {
+export function diaSiguienteIso(fechaStr: string): string {
   return sumarDias(fechaStr, 1);
 }
 
@@ -91,30 +96,13 @@ export function nombreDiaSemana(fechaStr: string): NombreDiaSemana {
 }
 
 /**
- * Normaliza una zona horaria IANA. Si viene vacía o no es válida, usa la
- * zona horaria predeterminada de la aplicación para no romper el endpoint.
+ * Obtiene las partes de una fecha en la zona horaria del negocio, incluidos
+ * los segundos que no devuelve la utilidad de horario.
  */
-export function normalizarZonaHoraria(zonaHoraria?: string | null): string {
-  if (typeof zonaHoraria !== 'string' || zonaHoraria.trim() === '') {
-    return ZONA_HORARIA_PREDETERMINADA;
-  }
-  try {
-    new Intl.DateTimeFormat('en-US', {
-      timeZone: zonaHoraria,
-    }).format(new Date());
-    return zonaHoraria;
-  } catch {
-    return ZONA_HORARIA_PREDETERMINADA;
-  }
-}
-
-/**
- * Obtiene las partes de una fecha en la zona horaria del negocio.
- */
-export function partesFechaLocal(
+export function partesFechaLocalConSegundos(
   fecha: Date,
   zonaHoraria: string,
-): PartesFechaLocal {
+): PartesFechaLocalConSegundos {
   const zonas = normalizarZonaHoraria(zonaHoraria);
   const partes = new Intl.DateTimeFormat('en-US', {
     timeZone: zonas,
@@ -144,15 +132,17 @@ export function partesFechaLocal(
  * Devuelve la fecha local del negocio en formato AAAA-MM-DD.
  */
 export function fechaLocalTexto(fecha: Date, zonaHoraria: string): string {
-  const { anio, mes, dia } = partesFechaLocal(fecha, zonaHoraria);
+  const { anio, mes, dia } = partesFechaLocalConSegundos(fecha, zonaHoraria);
   return formatearFechaCalendario(anio, mes, dia);
 }
 
 /**
  * Convierte una fecha y hora local expresadas en una zona horaria IANA a un
  * objeto Date en UTC. `horaStr` usa el formato HH:mm.
+ * Normaliza zonas inválidas y conserva offsets históricos con segundos;
+ * la conversión de bloqueos no ofrece esas garantías.
  */
-export function fechaLocalAUtc(
+export function fechaLocalAUtcConZonaNormalizada(
   fechaStr: string,
   horaStr = '00:00',
   zonaHoraria: string = ZONA_HORARIA_PREDETERMINADA,
@@ -162,12 +152,10 @@ export function fechaLocalAUtc(
   const [hora, minuto] = horaStr.split(':').map(Number);
 
   // Fecha tentativa interpretada como UTC.
-  const tentativa = new Date(
-    Date.UTC(anio, mes - 1, dia, hora, minuto, 0, 0),
-  );
+  const tentativa = new Date(Date.UTC(anio, mes - 1, dia, hora, minuto, 0, 0));
 
   // Offset de la zona horaria en ese instante concreto.
-  const partes = partesFechaLocal(tentativa, zonas);
+  const partes = partesFechaLocalConSegundos(tentativa, zonas);
   const comoUtc = Date.UTC(
     partes.anio,
     partes.mes - 1,
@@ -184,9 +172,10 @@ export function fechaLocalAUtc(
 
 /**
  * Convierte cualquier representación de fecha de Firestore (Timestamp, Date,
- * string o número de segundos) a Date. Devuelve null si no es válida.
+ * string, milisegundos numéricos u objeto con seconds) a Date. Devuelve null
+ * si no es válida; bloqueos devuelve Date, incluso para entradas inválidas.
  */
-export function fechaAUtcDate(valor: unknown): Date | null {
+export function fechaAUtcDateONull(valor: unknown): Date | null {
   if (valor === null || valor === undefined) {
     return null;
   }
@@ -212,18 +201,6 @@ export function fechaAUtcDate(valor: unknown): Date | null {
   }
 
   return Number.isNaN(fecha.getTime()) ? null : fecha;
-}
-
-/**
- * Convierte una hora HH:mm a minutos desde la medianoche. Devuelve null si
- * el formato no es válido.
- */
-export function horaAMinutos(hora: unknown): number | null {
-  if (typeof hora !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) {
-    return null;
-  }
-  const [horas, minutos] = hora.split(':').map(Number);
-  return horas * 60 + minutos;
 }
 
 /**

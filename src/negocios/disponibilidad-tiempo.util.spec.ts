@@ -1,22 +1,31 @@
+import {
+  diaSiguiente as diaSiguienteBloqueos,
+  esFechaValida as esFechaValidaBloqueos,
+  fechaAUtcDate as fechaAUtcDateBloqueos,
+  fechaLocalAUtc as fechaLocalAUtcBloqueos,
+} from './bloqueos-tiempo.util.js';
+import { partesFechaLocal as partesFechaLocalHorario } from './horario-tiempo.util.js';
 import { describe, expect, it } from 'vitest';
 import {
   ZONA_HORARIA_PREDETERMINADA,
-  diaSiguiente,
-  esFechaValida,
-  fechaAUtcDate,
-  fechaLocalAUtc,
-  fechaLocalTexto,
+  normalizarZonaHoraria,
   horaAMinutos,
+} from './horario-tiempo.util.js';
+import {
+  diaSiguienteIso,
+  esFechaTextoValida,
+  fechaAUtcDateONull,
+  fechaLocalAUtcConZonaNormalizada,
+  fechaLocalTexto,
   minutosAHora,
   nombreDiaSemana,
-  normalizarZonaHoraria,
-  partesFechaLocal,
+  partesFechaLocalConSegundos,
   sumarDias,
   ventanaDeFechas,
 } from './disponibilidad-tiempo.util.js';
 
 describe('disponibilidad-tiempo.util', () => {
-  describe('esFechaValida', () => {
+  describe('esFechaTextoValida', () => {
     it.each([
       ['2026-11-02', true],
       ['2028-02-29', true],
@@ -28,14 +37,14 @@ describe('disponibilidad-tiempo.util', () => {
       ['', false],
       ['ayer', false],
     ])('%s es válida: %s', (fecha, esperado) => {
-      expect(esFechaValida(fecha)).toBe(esperado);
+      expect(esFechaTextoValida(fecha)).toBe(esperado);
     });
   });
 
   describe('aritmética de fechas', () => {
     it('avanza y retrocede entre meses y años sin depender de la zona horaria', () => {
-      expect(diaSiguiente('2026-11-02')).toBe('2026-11-03');
-      expect(diaSiguiente('2026-12-31')).toBe('2027-01-01');
+      expect(diaSiguienteIso('2026-11-02')).toBe('2026-11-03');
+      expect(diaSiguienteIso('2026-12-31')).toBe('2027-01-01');
       expect(sumarDias('2026-03-01', -1)).toBe('2026-02-28');
       expect(sumarDias('2028-03-01', -1)).toBe('2028-02-29');
     });
@@ -56,7 +65,7 @@ describe('disponibilidad-tiempo.util', () => {
   describe('zona horaria', () => {
     it('convierte un instante UTC a las partes locales del negocio', () => {
       expect(
-        partesFechaLocal(
+        partesFechaLocalConSegundos(
           new Date('2026-11-02T12:00:00.000Z'),
           'America/Mexico_City',
         ),
@@ -78,14 +87,14 @@ describe('disponibilidad-tiempo.util', () => {
 
     it('convierte una hora local del negocio a UTC', () => {
       expect(
-        fechaLocalAUtc(
+        fechaLocalAUtcConZonaNormalizada(
           '2026-11-02',
           '09:00',
           'America/Mexico_City',
         ).toISOString(),
       ).toBe('2026-11-02T15:00:00.000Z');
       expect(
-        fechaLocalAUtc('2026-11-03', '00:00', 'Asia/Tokyo').toISOString(),
+        fechaLocalAUtcConZonaNormalizada('2026-11-03', '00:00', 'Asia/Tokyo').toISOString(),
       ).toBe('2026-11-02T15:00:00.000Z');
     });
 
@@ -123,22 +132,95 @@ describe('disponibilidad-tiempo.util', () => {
     });
   });
 
-  describe('fechaAUtcDate', () => {
+  describe('fechaAUtcDateONull', () => {
     it('acepta Date, Timestamp, segundos y cadenas', () => {
       const fecha = new Date('2026-11-02T15:00:00.000Z');
-      expect(fechaAUtcDate(fecha)).toBe(fecha);
-      expect(fechaAUtcDate({ toDate: () => fecha })).toBe(fecha);
+      expect(fechaAUtcDateONull(fecha)).toBe(fecha);
+      expect(fechaAUtcDateONull({ toDate: () => fecha })).toBe(fecha);
       expect(
-        fechaAUtcDate({ seconds: Math.floor(fecha.getTime() / 1000) }),
+        fechaAUtcDateONull({ seconds: Math.floor(fecha.getTime() / 1000) }),
       ).toEqual(fecha);
-      expect(fechaAUtcDate('2026-11-02T15:00:00.000Z')).toEqual(fecha);
+      expect(fechaAUtcDateONull('2026-11-02T15:00:00.000Z')).toEqual(fecha);
     });
 
     it('devuelve null para valores ausentes o inválidos', () => {
-      expect(fechaAUtcDate(undefined)).toBeNull();
-      expect(fechaAUtcDate(null)).toBeNull();
-      expect(fechaAUtcDate('no-es-fecha')).toBeNull();
-      expect(fechaAUtcDate({})).toBeNull();
+      expect(fechaAUtcDateONull(undefined)).toBeNull();
+      expect(fechaAUtcDateONull(null)).toBeNull();
+      expect(fechaAUtcDateONull('no-es-fecha')).toBeNull();
+      expect(fechaAUtcDateONull({})).toBeNull();
     });
+  });
+});
+
+// Estas diferencias impiden sustituir las variantes de disponibilidad por las de dev.
+describe('contratos propios de disponibilidad', () => {
+  it('rechaza entradas no textuales sin coerción ni excepción', () => {
+    const valor = { toString: () => '2026-11-02' } as unknown as string;
+    expect(esFechaTextoValida(valor)).toBe(false);
+    expect(() => esFechaValidaBloqueos(valor)).toThrow(TypeError);
+    expect(esFechaTextoValida(null as unknown as string)).toBe(false);
+  });
+
+  it('conserva los cuatro dígitos del año del día siguiente', () => {
+    expect(diaSiguienteIso('0100-01-01')).toBe('0100-01-02');
+    expect(diaSiguienteBloqueos('0100-01-01')).toBe('100-01-02');
+  });
+
+  it('devuelve segundos sin redondear los minutos', () => {
+    const fecha = new Date('2026-11-02T12:34:56.789Z');
+    const partes = partesFechaLocalConSegundos(fecha, 'UTC');
+    expect(partes).toEqual({
+      anio: 2026,
+      mes: 11,
+      dia: 2,
+      hora: 12,
+      minuto: 34,
+      segundo: 56,
+    });
+    expect(partesFechaLocalHorario(fecha, 'UTC')).toEqual({
+      anio: 2026,
+      mes: 11,
+      dia: 2,
+      hora: 12,
+      minuto: 34,
+    });
+  });
+
+  it('normaliza zonas inválidas y conserva offsets históricos con segundos', () => {
+    expect(
+      fechaLocalAUtcConZonaNormalizada(
+        '2026-11-02',
+        '09:00',
+        'Zona/Inexistente',
+      ).toISOString(),
+    ).toBe('2026-11-02T15:00:00.000Z');
+    expect(() =>
+      fechaLocalAUtcBloqueos('2026-11-02', '09:00', 'Zona/Inexistente'),
+    ).toThrow(RangeError);
+    expect(
+      fechaLocalAUtcConZonaNormalizada(
+        '1900-01-01',
+        '12:00',
+        'Europe/Paris',
+      ).toISOString(),
+    ).toBe('1900-01-01T11:50:39.000Z');
+    expect(
+      fechaLocalAUtcBloqueos(
+        '1900-01-01',
+        '12:00',
+        'Europe/Paris',
+      ).toISOString(),
+    ).toBe('1900-01-01T11:51:00.000Z');
+  });
+
+  it('devuelve null en lugar de Date actual o inválido y respeta el instante cero', () => {
+    expect(fechaAUtcDateONull(null)).toBeNull();
+    expect(fechaAUtcDateBloqueos(null)).toBeInstanceOf(Date);
+    expect(fechaAUtcDateONull('inválida')).toBeNull();
+    expect(Number.isNaN(fechaAUtcDateBloqueos('inválida').getTime())).toBe(
+      true,
+    );
+    expect(fechaAUtcDateONull(0)?.getTime()).toBe(0);
+    expect(fechaAUtcDateBloqueos(0).getTime()).toBeGreaterThan(0);
   });
 });

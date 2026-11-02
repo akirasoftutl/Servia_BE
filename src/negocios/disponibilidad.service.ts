@@ -6,17 +6,19 @@ import {
 import type { Firestore } from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import {
+  normalizarZonaHoraria,
+  horaAMinutos,
+} from './horario-tiempo.util.js';
+import {
   DIAS_VENTANA_DISPONIBILIDAD,
   INTERVALO_DISPONIBILIDAD_MINUTOS,
-  diaSiguiente,
-  esFechaValida,
-  fechaAUtcDate,
-  fechaLocalAUtc,
+  diaSiguienteIso,
+  esFechaTextoValida,
+  fechaAUtcDateONull,
+  fechaLocalAUtcConZonaNormalizada,
   fechaLocalTexto,
-  horaAMinutos,
   minutosAHora,
   nombreDiaSemana,
-  normalizarZonaHoraria,
   sumarDias,
   ventanaDeFechas,
 } from './disponibilidad-tiempo.util.js';
@@ -118,7 +120,7 @@ export class DisponibilidadService {
           db,
           negocioId,
           fechaSolicitada,
-          diaSiguiente(fechaSolicitada),
+          diaSiguienteIso(fechaSolicitada),
           zonaHoraria,
         ),
         this.obtenerBloqueosActivos(db, negocioId),
@@ -140,7 +142,7 @@ export class DisponibilidadService {
         db,
         negocioId,
         hoy,
-        diaSiguiente(ultimoDia),
+        diaSiguienteIso(ultimoDia),
         zonaHoraria,
       ),
       this.obtenerBloqueosActivos(db, negocioId),
@@ -169,7 +171,7 @@ export class DisponibilidadService {
     hoy: string,
     ultimoDia: string,
   ): void {
-    if (!esFechaValida(fecha)) {
+    if (!esFechaTextoValida(fecha)) {
       throw new BadRequestException(
         'La fecha no es válida o no existe en el calendario (formato AAAA-MM-DD).',
       );
@@ -219,7 +221,7 @@ export class DisponibilidadService {
       minutos += INTERVALO_DISPONIBILIDAD_MINUTOS
     ) {
       const hora = minutosAHora(minutos);
-      const inicio = fechaLocalAUtc(fecha, hora, zonaHoraria);
+      const inicio = fechaLocalAUtcConZonaNormalizada(fecha, hora, zonaHoraria);
 
       // No se ofrecen horarios que ya pasaron.
       if (inicio.getTime() <= ahora.getTime()) {
@@ -280,8 +282,8 @@ export class DisponibilidadService {
     hastaFechaExclusiva: string,
     zonaHoraria: string,
   ): Promise<IntervaloUtc[]> {
-    const desde = fechaLocalAUtc(desdeFecha, '00:00', zonaHoraria);
-    const hasta = fechaLocalAUtc(
+    const desde = fechaLocalAUtcConZonaNormalizada(desdeFecha, '00:00', zonaHoraria);
+    const hasta = fechaLocalAUtcConZonaNormalizada(
       hastaFechaExclusiva,
       '00:00',
       zonaHoraria,
@@ -300,8 +302,8 @@ export class DisponibilidadService {
         ESTADOS_QUE_OCUPAN_HORARIO.has(String(datos.estado ?? '')),
       )
       .map((datos) => ({
-        inicio: fechaAUtcDate(datos.inicio),
-        fin: fechaAUtcDate(datos.fin),
+        inicio: fechaAUtcDateONull(datos.inicio),
+        fin: fechaAUtcDateONull(datos.fin),
       }))
       .filter(
         (intervalo): intervalo is IntervaloUtc =>
@@ -330,8 +332,8 @@ export class DisponibilidadService {
       .map((doc) => doc.data())
       .filter((datos) => datos.activo === true)
       .map((datos) => ({
-        inicio: fechaAUtcDate(datos.inicio),
-        fin: fechaAUtcDate(datos.fin),
+        inicio: fechaAUtcDateONull(datos.inicio),
+        fin: fechaAUtcDateONull(datos.fin),
       }))
       .filter(
         (intervalo): intervalo is IntervaloUtc =>
