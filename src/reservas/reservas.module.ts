@@ -1,10 +1,14 @@
 import { Module } from '@nestjs/common';
+import { NegociosModule } from '../negocios/negocios.module.js';
+import { ReservasClienteController } from './reservas-cliente.controller.js';
+import { ReservasClienteService } from './reservas-cliente.service.js';
 import { ReservasNegocioController } from './reservas-negocio.controller.js';
 import { ReservasNegocioService } from './reservas-negocio.service.js';
 
-// Reservas del negocio (MVP-22).
+// Reservas del negocio (MVP-22) y solicitud de reserva del cliente (MVP-18).
 @Module({
-  controllers: [ReservasNegocioController],
-  providers: [ReservasNegocioService],
+  imports: [NegociosModule],
+  controllers: [ReservasClienteController, ReservasNegocioController],
+  providers: [ReservasClienteService, ReservasNegocioService],
 })
 export class ReservasModule {}
