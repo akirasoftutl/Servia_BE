@@ -1,3 +1,4 @@
+import { DireccionDto } from './direccion.dto.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class RespuestaPerfilDto {
@@ -49,11 +50,21 @@ export class RespuestaPerfilDto {
   })
   correoContacto?: string;
 
-  @ApiPropertyOptional({
-    description: 'Dirección física del negocio',
-    example: 'Av. Las Torres 123, Col. Centro, León, Gto.',
+  @ApiProperty({
+    description:
+      'Dirección estructurada; null para datos anteriores sin desglosar',
+    type: DireccionDto,
+    nullable: true,
   })
-  direccion?: string;
+  direccion!: DireccionDto | null;
+
+  @ApiProperty({
+    description:
+      'Dirección lista para mostrar, armada por la API o conservada de datos anteriores',
+    example:
+      'Blvd. Adolfo López Mateos 123 Int. 4, Col. Centro, 37000, León, Guanajuato',
+  })
+  direccionTexto!: string;
 
   @ApiProperty({
     description: 'Zona horaria IANA para la agenda del negocio',

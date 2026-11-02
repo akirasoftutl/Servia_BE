@@ -101,7 +101,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Actualizar el perfil del negocio propio',
     description:
-      'Actualiza campos del perfil, valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
+      'Actualiza campos del perfil; la dirección se envía como objeto con calle, numeroExterior, numeroInterior opcional, colonia, codigoPostal, municipio y estado. Valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
   })
   @ApiOkResponse({
     description: 'Perfil del negocio actualizado exitosamente.',
@@ -515,7 +515,8 @@ export class NegociosController {
     type: RespuestaNegocioPublicoDto,
   })
   @ApiNotFoundResponse({
-    description: '404: El negocio no existe, está desactivado o no es visible (RN-08, RN-11, RN-14).',
+    description:
+      '404: El negocio no existe, está desactivado o no es visible (RN-08, RN-11, RN-14).',
   })
   async obtenerNegocioPublico(
     @Param('id') id: string,

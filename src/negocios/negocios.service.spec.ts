@@ -1,3 +1,5 @@
+import { FieldValue } from 'firebase-admin/firestore';
+import { direccion } from './direccion.fixture.js';
 import {
   BadRequestException,
   ConflictException,
@@ -60,12 +62,49 @@ describe('NegociosService', () => {
         categoriaId: 'cabello-barba',
         telefono: '4771234567',
         correoContacto: 'contacto@barberia.com',
-        direccion: 'Calle Sol 123',
+        direccion: { ...direccion },
       };
 
       const resultado = evaluarPerfilCompleto(datosCompletos);
       expect(resultado.perfilCompleto).toBe(true);
       expect(resultado.camposFaltantes).toEqual([]);
+    });
+
+    it('RN-10 exige dirección completa y conserva solo la excepción del texto legado', () => {
+      const base = {
+        nombre: 'Negocio',
+        descripcion: 'Servicios',
+        categoriaId: 'cabello-barba',
+        telefono: '4771234567',
+        correoContacto: 'a@b.mx',
+      };
+      for (const datos of [
+        { direccion },
+        { direccion: 'Texto anterior' },
+        { direccion: null, direccionTexto: 'Texto anterior' },
+      ]) {
+        expect(
+          evaluarPerfilCompleto({ ...base, ...datos }).perfilCompleto,
+        ).toBe(true);
+      }
+      for (const valor of [
+        null,
+        {},
+        { ...direccion, colonia: '' },
+        { ...direccion, codigoPostal: '123' },
+        { ...direccion, estado: 'Texas' },
+      ]) {
+        expect(
+          evaluarPerfilCompleto({ ...base, direccion: valor }).perfilCompleto,
+        ).toBe(false);
+      }
+      expect(
+        evaluarPerfilCompleto({
+          ...base,
+          direccion: {},
+          direccionTexto: 'Texto anterior',
+        }).perfilCompleto,
+      ).toBe(false);
     });
 
     it('considera campos con solo espacios en blanco como vacíos', () => {
@@ -75,7 +114,7 @@ describe('NegociosService', () => {
         categoriaId: 'cabello-barba',
         telefono: '4771234567',
         correoContacto: 'contacto@barberia.com',
-        direccion: 'Calle Sol 123',
+        direccion: { ...direccion },
       };
 
       const resultado = evaluarPerfilCompleto(datosConEspacios);
@@ -291,15 +330,57 @@ describe('NegociosService', () => {
         descripcion: 'Corte y afeitado',
         categoriaId: 'cabello-barba',
         correoContacto: 'info@barberiareal.mx',
-        direccion: 'Centro 456',
+        direccion: { ...direccion },
       });
 
       expect(updateMock).toHaveBeenCalled();
+      expect(updateMock.mock.calls[0][0].direccion).toEqual(direccion);
+      expect(respuesta.direccion).toEqual(direccion);
+      expect(respuesta.direccionTexto).toContain(
+        'Col. Centro, 37000, León, Guanajuato',
+      );
       expect(respuesta.nombre).toBe('Barbería Real');
       expect(respuesta.perfilCompleto).toBe(true);
       expect(respuesta.camposFaltantes).toEqual([]);
       expect(respuesta.palabrasClave).toContain('barberia');
       expect(respuesta.palabrasClave).toContain('real');
+    });
+
+    it('borra el texto legado y recalcula direccionTexto al guardar la dirección estructurada', async () => {
+      const update = vi.fn().mockResolvedValue(undefined);
+      const documento = {
+        get: vi.fn().mockResolvedValue({
+          exists: true,
+          data: () => ({
+            direccion: null,
+            direccionTexto: 'Dirección anterior que debe desaparecer',
+            activo: true,
+          }),
+        }),
+        update,
+        collection: () => ({
+          where: () => ({ get: async () => ({ docs: [] }) }),
+        }),
+      };
+      const servicio = new NegociosService({
+        firestore: () => ({ collection: () => ({ doc: () => documento }) }),
+      } as unknown as FirebaseService);
+
+      const respuesta = await servicio.actualizarPerfilMio(
+        { uid: 'negocio-123', tipo: 'negocio' },
+        { direccion: { ...direccion } },
+      );
+
+      expect(update).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          direccion,
+          direccionTexto: FieldValue.delete(),
+        }),
+      );
+      expect(respuesta.direccion).toEqual(direccion);
+      expect(respuesta.direccionTexto).toBe(
+        'Blvd. Adolfo López Mateos 123 Int. 4, Col. Centro, 37000, León, Guanajuato',
+      );
     });
 
     it('actualizar perfil preserva las palabras clave de los servicios activos ya registrados', async () => {
@@ -311,7 +392,7 @@ describe('NegociosService', () => {
           categoriaId: 'cabello-barba',
           telefono: '4771234567',
           correoContacto: 'contacto@glamour.mx',
-          direccion: 'Centro 123',
+          direccion: { ...direccion },
           activo: true,
           serviciosActivos: 1,
         }),
@@ -713,8 +794,10 @@ describe('NegociosService', () => {
         const updateMock = vi.fn();
         const fakeTransaction = {
           get: vi.fn((refOrQuery: any) => {
-            if (refOrQuery === 'negocioRef') return Promise.resolve(mockNegocioSnap);
-            if (refOrQuery === 'servicioRef') return Promise.resolve(mockServicioSnap);
+            if (refOrQuery === 'negocioRef')
+              return Promise.resolve(mockNegocioSnap);
+            if (refOrQuery === 'servicioRef')
+              return Promise.resolve(mockServicioSnap);
             return Promise.resolve(mockServiciosActivosSnap);
           }),
           update: updateMock,
@@ -752,8 +835,10 @@ describe('NegociosService', () => {
         fakeFirestore.runTransaction = vi.fn(async (callback: any) => {
           const tx = {
             get: vi.fn((target: any) => {
-              if (target === 'servicioRef') return Promise.resolve(mockServicioSnap);
-              if (target === 'queryActivos') return Promise.resolve(mockServiciosActivosSnap);
+              if (target === 'servicioRef')
+                return Promise.resolve(mockServicioSnap);
+              if (target === 'queryActivos')
+                return Promise.resolve(mockServiciosActivosSnap);
               return Promise.resolve(mockNegocioSnap);
             }),
             update: updateMock,
@@ -799,7 +884,8 @@ describe('NegociosService', () => {
           runTransaction: vi.fn(async (callback: any) => {
             const tx = {
               get: vi.fn((target: any) => {
-                if (target === 'servicioRef') return Promise.resolve(mockServicioSnap);
+                if (target === 'servicioRef')
+                  return Promise.resolve(mockServicioSnap);
                 return Promise.resolve(mockNegocioSnap);
               }),
               update: vi.fn(),
@@ -910,7 +996,12 @@ describe('NegociosService', () => {
 
         // El único servicio es srv-1
         const mockTodosServiciosSnap = {
-          docs: [{ id: 'srv-1', data: () => ({ nombre: 'Único Servicio', activo: true }) }],
+          docs: [
+            {
+              id: 'srv-1',
+              data: () => ({ nombre: 'Único Servicio', activo: true }),
+            },
+          ],
         };
 
         const updateMock = vi.fn();
@@ -936,8 +1027,10 @@ describe('NegociosService', () => {
           runTransaction: vi.fn(async (callback: any) => {
             const tx = {
               get: vi.fn((target: any) => {
-                if (target === servicioRef) return Promise.resolve(mockServicioSnap);
-                if (target === negocioRef) return Promise.resolve(mockNegocioSnap);
+                if (target === servicioRef)
+                  return Promise.resolve(mockServicioSnap);
+                if (target === negocioRef)
+                  return Promise.resolve(mockNegocioSnap);
                 return Promise.resolve(mockTodosServiciosSnap);
               }),
               update: updateMock,
@@ -950,9 +1043,13 @@ describe('NegociosService', () => {
           firestore: () => fakeFirestore,
         } as unknown as FirebaseService);
 
-        const res = await servicio.cambiarEstadoServicio(usuarioNegocio, 'srv-1', {
-          activo: false,
-        });
+        const res = await servicio.cambiarEstadoServicio(
+          usuarioNegocio,
+          'srv-1',
+          {
+            activo: false,
+          },
+        );
 
         expect(res.activo).toBe(false);
         expect(res.serviciosActivos).toBe(0);
@@ -981,7 +1078,12 @@ describe('NegociosService', () => {
         };
 
         const mockTodosServiciosSnap = {
-          docs: [{ id: 'srv-1', data: () => ({ nombre: 'Servicio Uno', activo: false }) }],
+          docs: [
+            {
+              id: 'srv-1',
+              data: () => ({ nombre: 'Servicio Uno', activo: false }),
+            },
+          ],
         };
 
         const servicioRef = { id: 'srv-1', tipo: 'servicioRef' };
@@ -1006,8 +1108,10 @@ describe('NegociosService', () => {
           runTransaction: vi.fn(async (callback: any) => {
             const tx = {
               get: vi.fn((target: any) => {
-                if (target === servicioRef) return Promise.resolve(mockServicioSnap);
-                if (target === negocioRef) return Promise.resolve(mockNegocioSnap);
+                if (target === servicioRef)
+                  return Promise.resolve(mockServicioSnap);
+                if (target === negocioRef)
+                  return Promise.resolve(mockNegocioSnap);
                 return Promise.resolve(mockTodosServiciosSnap);
               }),
               update: vi.fn(),
@@ -1020,9 +1124,13 @@ describe('NegociosService', () => {
           firestore: () => fakeFirestore,
         } as unknown as FirebaseService);
 
-        const res = await servicio.cambiarEstadoServicio(usuarioNegocio, 'srv-1', {
-          activo: true,
-        });
+        const res = await servicio.cambiarEstadoServicio(
+          usuarioNegocio,
+          'srv-1',
+          {
+            activo: true,
+          },
+        );
 
         expect(res.activo).toBe(true);
         expect(res.serviciosActivos).toBe(1);
@@ -1115,8 +1223,14 @@ describe('NegociosService', () => {
 
         const mockTodosServiciosSnap = {
           docs: [
-            { id: 'srv-1', data: () => ({ nombre: 'Servicio Sin Reservas', activo: true }) },
-            { id: 'srv-2', data: () => ({ nombre: 'Servicio Dos', activo: true }) },
+            {
+              id: 'srv-1',
+              data: () => ({ nombre: 'Servicio Sin Reservas', activo: true }),
+            },
+            {
+              id: 'srv-2',
+              data: () => ({ nombre: 'Servicio Dos', activo: true }),
+            },
           ],
         };
 
@@ -1145,8 +1259,10 @@ describe('NegociosService', () => {
           runTransaction: vi.fn(async (callback: any) => {
             const tx = {
               get: vi.fn((target: any) => {
-                if (target === servicioRef) return Promise.resolve(mockServicioSnap);
-                if (target === negocioRef) return Promise.resolve(mockNegocioSnap);
+                if (target === servicioRef)
+                  return Promise.resolve(mockServicioSnap);
+                if (target === negocioRef)
+                  return Promise.resolve(mockNegocioSnap);
                 return Promise.resolve(mockTodosServiciosSnap);
               }),
               delete: deleteMock,
@@ -1193,7 +1309,8 @@ describe('NegociosService', () => {
           runTransaction: vi.fn(async (callback: any) => {
             const tx = {
               get: vi.fn((target: any) => {
-                if (target === servicioRef) return Promise.resolve(mockServicioSnap);
+                if (target === servicioRef)
+                  return Promise.resolve(mockServicioSnap);
                 return Promise.resolve(mockNegocioSnap);
               }),
               delete: deleteMock,
@@ -1233,7 +1350,8 @@ describe('NegociosService', () => {
           runTransaction: vi.fn(async (callback: any) => {
             const tx = {
               get: vi.fn((target: any) => {
-                if (target === servicioRef) return Promise.resolve(mockServicioSnap);
+                if (target === servicioRef)
+                  return Promise.resolve(mockServicioSnap);
                 return Promise.resolve(mockNegocioSnap);
               }),
               delete: vi.fn(),
@@ -1327,7 +1445,7 @@ describe('NegociosService', () => {
           categoriaId: 'cabello-barba',
           telefono: '4771234567',
           correoContacto: 'contacto@donjuan.mx',
-          direccion: 'Centro 789',
+          direccion: { ...direccion },
           activo: false,
           perfilCompleto: true,
           serviciosActivos: 2,
@@ -1386,7 +1504,7 @@ describe('NegociosService', () => {
           categoriaId: 'cabello-barba',
           telefono: '4771234567',
           correoContacto: 'contacto@donjuan.mx',
-          direccion: 'Centro 789',
+          direccion: { ...direccion },
           activo: true,
           perfilCompleto: true,
           serviciosActivos: 0,
@@ -1444,7 +1562,7 @@ describe('NegociosService', () => {
           categoriaId: 'cabello-barba',
           telefono: '4771234567',
           correoContacto: 'contacto@donjuan.mx',
-          direccion: 'Centro 789',
+          direccion: { ...direccion },
           activo: true,
           perfilCompleto: true,
           serviciosActivos: 0,
@@ -1512,7 +1630,7 @@ describe('NegociosService', () => {
           categoriaId: 'cabello-barba',
           telefono: '4771234567',
           correoContacto: 'contacto@donjuan.mx',
-          direccion: 'Centro 789',
+          direccion: { ...direccion },
           activo: true,
           perfilCompleto: true,
           serviciosActivos: 0,
@@ -1613,7 +1731,7 @@ describe('NegociosService', () => {
           categoriaId: 'estetica-facial-corporal',
           telefono: '4771234567',
           correoContacto: 'contacto@estetica.mx',
-          direccion: 'Centro 123',
+          direccion: { ...direccion },
           activo: true,
           perfilCompleto: true,
           serviciosActivos: 0,
@@ -1672,7 +1790,7 @@ describe('NegociosService', () => {
           categoriaId: 'cabello-barba',
           telefono: '4771234567',
           correoContacto: 'contacto@vip.mx',
-          direccion: 'Zona Norte 100',
+          direccion: { ...direccion },
           activo: true,
           perfilCompleto: true,
           serviciosActivos: 1,
@@ -1972,7 +2090,11 @@ describe('NegociosService', () => {
         estado: 'inactivos',
       });
 
-      expect(fakeServiciosCol.where).toHaveBeenCalledWith('activo', '==', false);
+      expect(fakeServiciosCol.where).toHaveBeenCalledWith(
+        'activo',
+        '==',
+        false,
+      );
       expect(resultado).toHaveLength(1);
       expect(resultado[0].id).toBe('srv-2');
       expect(resultado[0].activo).toBe(false);
@@ -1988,9 +2110,9 @@ describe('NegociosService', () => {
         tipo: 'cliente',
       };
 
-      await expect(
-        servicio.listarMisServicios(usuarioCliente),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(servicio.listarMisServicios(usuarioCliente)).rejects.toThrow(
+        ForbiddenException,
+      );
     });
   });
   describe('obtenerNegocioPublico (MVP-15, Issue #44)', () => {
@@ -2002,7 +2124,7 @@ describe('NegociosService', () => {
           nombre: 'Barbería El Bigote',
           descripcion: 'Cortes clásicos y afeitado tradicional',
           categoriaId: 'cabello-barba',
-          direccion: 'Av. Las Torres 123, León, Gto.',
+          direccion: { ...direccion },
           telefono: '4771234567',
           correoContacto: 'contacto@elbigote.mx',
           visible: true,
@@ -2052,19 +2174,28 @@ describe('NegociosService', () => {
         firestore: () => fakeFirestore,
       } as unknown as FirebaseService);
 
-      const resultado = await servicio.obtenerNegocioPublico('negocio-visible-1');
+      const resultado =
+        await servicio.obtenerNegocioPublico('negocio-visible-1');
 
       expect(resultado.id).toBe('negocio-visible-1');
       expect(resultado.nombre).toBe('Barbería El Bigote');
-      expect(resultado.descripcion).toBe('Cortes clásicos y afeitado tradicional');
+      expect(resultado.descripcion).toBe(
+        'Cortes clásicos y afeitado tradicional',
+      );
       expect(resultado.categoriaId).toBe('cabello-barba');
       expect(resultado.categoria).toBe('cabello-barba');
-      expect(resultado.direccion).toBe('Av. Las Torres 123, León, Gto.');
+      expect(resultado.direccion).toEqual(direccion);
       expect(resultado.telefono).toBe('4771234567');
       expect(resultado.correoContacto).toBe('contacto@elbigote.mx');
       expect(resultado.aceptaReservas).toBe(true);
-      expect(resultado.horario.lunes).toEqual({ abre: '09:00', cierra: '18:00' });
-      expect(resultado.horario.sabado).toEqual({ abre: '10:00', cierra: '14:00' });
+      expect(resultado.horario.lunes).toEqual({
+        abre: '09:00',
+        cierra: '18:00',
+      });
+      expect(resultado.horario.sabado).toEqual({
+        abre: '10:00',
+        cierra: '14:00',
+      });
       expect(resultado.horario.domingo).toBeNull();
     });
 
@@ -2112,9 +2243,13 @@ describe('NegociosService', () => {
         firestore: () => fakeFirestore,
       } as unknown as FirebaseService);
 
-      const resultado = await servicio.obtenerNegocioPublico('negocio-descanso');
+      const resultado =
+        await servicio.obtenerNegocioPublico('negocio-descanso');
       expect(resultado.horario.lunes).toBeNull();
-      expect(resultado.horario.martes).toEqual({ abre: '10:00', cierra: '19:00' });
+      expect(resultado.horario.martes).toEqual({
+        abre: '10:00',
+        cierra: '19:00',
+      });
       expect(resultado.horario.sabado).toBeNull();
       expect(resultado.horario.domingo).toBeNull();
     });
@@ -2197,7 +2332,9 @@ describe('NegociosService', () => {
         firestore: () => fakeFirestore,
       } as unknown as FirebaseService);
 
-      const resultado = await servicio.obtenerNegocioPublico('negocio-sin-horario');
+      const resultado = await servicio.obtenerNegocioPublico(
+        'negocio-sin-horario',
+      );
       expect(resultado.aceptaReservas).toBe(false);
       expect(resultado.horario.lunes).toBeNull();
       expect(resultado.horario.martes).toBeNull();
@@ -2253,7 +2390,9 @@ describe('NegociosService', () => {
         }),
       } as unknown as FirebaseService);
 
-      await expect(servicio.obtenerNegocioPublico('desactivado')).rejects.toMatchObject({
+      await expect(
+        servicio.obtenerNegocioPublico('desactivado'),
+      ).rejects.toMatchObject({
         status: 404,
         message: 'Negocio no encontrado o no está disponible.',
       });
@@ -2338,7 +2477,11 @@ describe('NegociosService', () => {
                   if (subCol === 'servicios') {
                     return {
                       where: vi.fn((campo: string, op: string, valor: any) => {
-                        if (campo === 'activo' && op === '==' && valor === true) {
+                        if (
+                          campo === 'activo' &&
+                          op === '==' &&
+                          valor === true
+                        ) {
                           return {
                             get: vi.fn().mockResolvedValue({
                               docs: mockServiciosDocs,
@@ -2410,7 +2553,9 @@ describe('NegociosService', () => {
         firestore: () => fakeFirestore,
       } as unknown as FirebaseService);
 
-      const resultado = await servicio.listarServiciosPublicos('negocio-sin-servicios');
+      const resultado = await servicio.listarServiciosPublicos(
+        'negocio-sin-servicios',
+      );
       expect(resultado).toEqual([]);
     });
 
@@ -2779,9 +2924,12 @@ describe('NegociosService', () => {
         firestore: () => fakeFirestore,
       } as unknown as FirebaseService);
 
-      const resultado = await servicio.actualizarRecepcionReservas(usuarioNegocio, {
-        aceptaReservas: false,
-      });
+      const resultado = await servicio.actualizarRecepcionReservas(
+        usuarioNegocio,
+        {
+          aceptaReservas: false,
+        },
+      );
 
       expect(resultado).toEqual({ aceptaReservas: false });
       expect(updateMock).toHaveBeenCalledWith(
@@ -2827,9 +2975,12 @@ describe('NegociosService', () => {
         firestore: () => fakeFirestore,
       } as unknown as FirebaseService);
 
-      const resultado = await servicio.actualizarRecepcionReservas(usuarioNegocio, {
-        aceptaReservas: true,
-      });
+      const resultado = await servicio.actualizarRecepcionReservas(
+        usuarioNegocio,
+        {
+          aceptaReservas: true,
+        },
+      );
 
       expect(resultado).toEqual({ aceptaReservas: true });
       expect(updateMock).toHaveBeenCalledWith(
@@ -2866,9 +3017,12 @@ describe('NegociosService', () => {
         firestore: () => fakeFirestore,
       } as unknown as FirebaseService);
 
-      const resultado = await servicio.actualizarRecepcionReservas(usuarioNegocio, {
-        aceptaReservas: false,
-      });
+      const resultado = await servicio.actualizarRecepcionReservas(
+        usuarioNegocio,
+        {
+          aceptaReservas: false,
+        },
+      );
 
       expect(resultado).toEqual({ aceptaReservas: false });
       expect(setMock).toHaveBeenCalledWith(
@@ -3366,7 +3520,10 @@ describe('NegociosService', () => {
           firestore: () => fakeFirestore,
         } as unknown as FirebaseService);
 
-        const resultado = await servicio.listarMisBloqueos(usuarioNegocio, ahora);
+        const resultado = await servicio.listarMisBloqueos(
+          usuarioNegocio,
+          ahora,
+        );
 
         expect(resultado).toHaveLength(2);
         expect(resultado[0].id).toBe('blk-1');

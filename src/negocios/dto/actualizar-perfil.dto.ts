@@ -1,6 +1,11 @@
+import { Type } from 'class-transformer';
+import { DireccionDto } from './direccion.dto.js';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEmail,
+  IsObject,
+  ValidateIf,
+  ValidateNested,
   IsOptional,
   IsString,
   Matches,
@@ -67,11 +72,14 @@ export class ActualizarPerfilDto {
   correoContacto?: string;
 
   @ApiPropertyOptional({
-    description: 'Dirección física del establecimiento',
-    example: 'Av. Las Torres 123, Col. Centro, León, Gto.',
+    description: 'Dirección física del establecimiento por campos',
+    type: DireccionDto,
   })
-  @IsOptional()
-  @IsString()
-  @MaxLength(200, { message: 'La dirección no puede exceder 200 caracteres.' })
-  direccion?: string;
+  @ValidateIf((_objeto, valor) => valor !== undefined)
+  @IsObject({
+    message: 'La dirección debe ser un objeto con sus campos obligatorios.',
+  })
+  @ValidateNested({ message: 'La dirección debe ser un objeto válido.' })
+  @Type(() => DireccionDto)
+  direccion?: DireccionDto;
 }
