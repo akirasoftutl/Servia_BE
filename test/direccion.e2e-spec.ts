@@ -186,6 +186,27 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
       expect(respuesta.body.direccionTexto).not.toContain('Int.');
     }
   });
+  it.each(['', '   '])(
+    'omite el interior vacío %j al guardar y devolver la dirección',
+    async (numeroInterior) => {
+      const { numeroInterior: _interior, ...sinInterior } = direccion;
+      const respuesta = await put({
+        direccion: { ...direccion, numeroInterior },
+      }).expect(200);
+
+      expect(datos.direccion).toEqual(sinInterior);
+      expect(datos.direccion).not.toHaveProperty('numeroInterior');
+      expect(respuesta.body.direccion).toEqual(sinInterior);
+      expect(respuesta.body.direccionTexto).toBe(
+        'Blvd. Adolfo López Mateos 123, Col. Centro, 37000, León, Guanajuato',
+      );
+      const lectura = await request(app.getHttpServer())
+        .get('/negocios/mio')
+        .set('Authorization', 'Bearer negocio')
+        .expect(200);
+      expect(lectura.body.direccion).toEqual(sinInterior);
+    },
+  );
   it.each(invalidas)(
     '400 en español y ninguna escritura: %s',
     async (_nombre, valor) => {

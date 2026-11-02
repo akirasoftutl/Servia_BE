@@ -309,7 +309,10 @@ export class NegociosService {
           ? Object.fromEntries(
               Object.entries(dto.direccion)
                 .filter(([, valor]) => valor !== undefined)
-                .map(([campo, valor]) => [campo, valor.trim()]),
+                .map(([campo, valor]) => [campo, valor.trim()])
+                .filter(
+                  ([campo, valor]) => campo !== 'numeroInterior' || valor !== '',
+                ),
             )
           : (datosActuales.direccion ?? null),
       ...(dto.direccion === undefined &&
