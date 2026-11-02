@@ -1925,4 +1925,626 @@ describe('NegociosService', () => {
       ).rejects.toThrow(NotFoundException);
     });
   });
+  describe('Bloqueos (MVP-11, Issue #36)', () => {
+    const usuarioNegocio: UsuarioAutenticado = {
+      uid: 'negocio-123',
+      tipo: 'negocio',
+    };
+
+    const usuarioCliente: UsuarioAutenticado = {
+      uid: 'cliente-456',
+      tipo: 'cliente',
+    };
+
+    const fechaReferencia = new Date('2026-11-01T00:00:00.000Z');
+
+    describe('crearBloqueo', () => {
+      it('Forma 1 (Fecha completa): crea bloqueo de 00:00 a 00:00 del día siguiente en UTC (+6h para Mexico_City)', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true, zonaHoraria: 'America/Mexico_City' }),
+        };
+
+        const mockReservasSnapshot = { docs: [] };
+        const setMock = vi.fn().mockResolvedValue(undefined);
+        const docRefMock = { id: 'blk-fecha-completa', set: setMock };
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                  collection: vi.fn((subCol: string) => {
+                    if (subCol === 'bloqueos') {
+                      return {
+                        doc: vi.fn(() => docRefMock),
+                      };
+                    }
+                    return {};
+                  }),
+                })),
+              };
+            }
+            if (colName === 'reservas') {
+              return {
+                where: vi.fn().mockReturnThis(),
+                get: vi.fn().mockResolvedValue(mockReservasSnapshot),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        const resultado = await servicio.crearBloqueo(
+          usuarioNegocio,
+          { fechaInicio: '2026-11-02' },
+          fechaReferencia,
+        );
+
+        expect(resultado.id).toBe('blk-fecha-completa');
+        expect(resultado.inicio).toBe('2026-11-02T06:00:00.000Z');
+        expect(resultado.fin).toBe('2026-11-03T06:00:00.000Z');
+        expect(resultado.motivo).toBeNull();
+        expect(setMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            activo: true,
+            motivo: null,
+          }),
+        );
+      });
+
+      it('Forma 2 (Rango de fechas): crea bloqueo de 00:00 de fechaInicio a 00:00 del día después de fechaFin con motivo', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true, zonaHoraria: 'America/Mexico_City' }),
+        };
+
+        const mockReservasSnapshot = { docs: [] };
+        const setMock = vi.fn().mockResolvedValue(undefined);
+        const docRefMock = { id: 'blk-rango', set: setMock };
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                  collection: vi.fn((subCol: string) => {
+                    if (subCol === 'bloqueos') {
+                      return {
+                        doc: vi.fn(() => docRefMock),
+                      };
+                    }
+                    return {};
+                  }),
+                })),
+              };
+            }
+            if (colName === 'reservas') {
+              return {
+                where: vi.fn().mockReturnThis(),
+                get: vi.fn().mockResolvedValue(mockReservasSnapshot),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        const resultado = await servicio.crearBloqueo(
+          usuarioNegocio,
+          {
+            fechaInicio: '2026-11-02',
+            fechaFin: '2026-11-04',
+            motivo: 'Vacaciones',
+          },
+          fechaReferencia,
+        );
+
+        expect(resultado.id).toBe('blk-rango');
+        expect(resultado.inicio).toBe('2026-11-02T06:00:00.000Z');
+        expect(resultado.fin).toBe('2026-11-05T06:00:00.000Z');
+        expect(resultado.motivo).toBe('Vacaciones');
+      });
+
+      it('Forma 3 (Horas dentro de una fecha): crea bloqueo con las horas convertidas a UTC', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true, zonaHoraria: 'America/Mexico_City' }),
+        };
+
+        const mockReservasSnapshot = { docs: [] };
+        const setMock = vi.fn().mockResolvedValue(undefined);
+        const docRefMock = { id: 'blk-horas', set: setMock };
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                  collection: vi.fn((subCol: string) => {
+                    if (subCol === 'bloqueos') {
+                      return {
+                        doc: vi.fn(() => docRefMock),
+                      };
+                    }
+                    return {};
+                  }),
+                })),
+              };
+            }
+            if (colName === 'reservas') {
+              return {
+                where: vi.fn().mockReturnThis(),
+                get: vi.fn().mockResolvedValue(mockReservasSnapshot),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        const resultado = await servicio.crearBloqueo(
+          usuarioNegocio,
+          {
+            fechaInicio: '2026-11-02',
+            horaInicio: '14:00',
+            horaFin: '15:00',
+          },
+          fechaReferencia,
+        );
+
+        expect(resultado.id).toBe('blk-horas');
+        expect(resultado.inicio).toBe('2026-11-02T20:00:00.000Z');
+        expect(resultado.fin).toBe('2026-11-02T21:00:00.000Z');
+      });
+
+      it('responde 409 ConflictException con la lista de reservas traslapadas y no crea el bloqueo', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true, zonaHoraria: 'America/Mexico_City' }),
+        };
+
+        // Reserva activa (pendiente) de 20:30 a 21:30 UTC
+        const mockReservaDoc = {
+          id: 'res-1',
+          data: () => ({
+            folio: 'SRV-ABC123',
+            inicio: new Date('2026-11-02T20:30:00.000Z'),
+            fin: new Date('2026-11-02T21:30:00.000Z'),
+            servicio: { nombre: 'Corte Clásico' },
+            estado: 'pendiente',
+          }),
+        };
+
+        const mockReservasSnapshot = { docs: [mockReservaDoc] };
+        const setMock = vi.fn();
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                  collection: vi.fn(() => ({
+                    doc: vi.fn(() => ({ set: setMock })),
+                  })),
+                })),
+              };
+            }
+            if (colName === 'reservas') {
+              return {
+                where: vi.fn().mockReturnThis(),
+                get: vi.fn().mockResolvedValue(mockReservasSnapshot),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        // Bloqueo de 14:00 a 15:00 local (20:00 a 21:00 UTC) -> se traslapa con la reserva (20:30 a 21:30 UTC)
+        try {
+          await servicio.crearBloqueo(
+            usuarioNegocio,
+            {
+              fechaInicio: '2026-11-02',
+              horaInicio: '14:00',
+              horaFin: '15:00',
+            },
+            fechaReferencia,
+          );
+          expect.unreachable('Debería haber lanzado ConflictException');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ConflictException);
+          const respuesta = (error as ConflictException).getResponse() as any;
+          expect(respuesta.statusCode).toBe(409);
+          expect(respuesta.reservas).toHaveLength(1);
+          expect(respuesta.reservas[0]).toEqual({
+            id: 'res-1',
+            folio: 'SRV-ABC123',
+            inicio: '2026-11-02T20:30:00.000Z',
+            fin: '2026-11-02T21:30:00.000Z',
+            servicio: { nombre: 'Corte Clásico' },
+            estado: 'pendiente',
+          });
+          expect(setMock).not.toHaveBeenCalled();
+        }
+      });
+
+      it('no lanza 409 si la reserva termina exactamente cuando inicia el bloqueo o empieza cuando termina', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true, zonaHoraria: 'America/Mexico_City' }),
+        };
+
+        // Reserva que termina justo a las 20:00 UTC
+        const mockReservaDoc = {
+          id: 'res-contigua',
+          data: () => ({
+            folio: 'SRV-CONTIGUO',
+            inicio: new Date('2026-11-02T19:00:00.000Z'),
+            fin: new Date('2026-11-02T20:00:00.000Z'),
+            servicio: { nombre: 'Corte Rápido' },
+            estado: 'confirmada',
+          }),
+        };
+
+        const setMock = vi.fn().mockResolvedValue(undefined);
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                  collection: vi.fn(() => ({
+                    doc: vi.fn(() => ({ id: 'blk-ok', set: setMock })),
+                  })),
+                })),
+              };
+            }
+            if (colName === 'reservas') {
+              return {
+                where: vi.fn().mockReturnThis(),
+                get: vi.fn().mockResolvedValue({ docs: [mockReservaDoc] }),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        const res = await servicio.crearBloqueo(
+          usuarioNegocio,
+          {
+            fechaInicio: '2026-11-02',
+            horaInicio: '14:00', // 20:00 UTC
+            horaFin: '15:00',
+          },
+          fechaReferencia,
+        );
+
+        expect(res.id).toBe('blk-ok');
+        expect(setMock).toHaveBeenCalled();
+      });
+
+      it('lanza 403 Forbidden si el usuario es cliente', async () => {
+        const servicio = new NegociosService({} as unknown as FirebaseService);
+        await expect(
+          servicio.crearBloqueo(usuarioCliente, { fechaInicio: '2026-11-02' }),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it('lanza 403 Forbidden si el negocio está desactivado (activo: false) (RN-08)', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: false }),
+        };
+
+        const fakeFirestore = {
+          collection: vi.fn().mockReturnValue({
+            doc: vi.fn().mockReturnValue({
+              get: vi.fn().mockResolvedValue(mockNegocioDoc),
+            }),
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        await expect(
+          servicio.crearBloqueo(
+            usuarioNegocio,
+            { fechaInicio: '2026-11-02' },
+            fechaReferencia,
+          ),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it('lanza 400 BadRequest si el período termina en el pasado', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true, zonaHoraria: 'America/Mexico_City' }),
+        };
+
+        const fakeFirestore = {
+          collection: vi.fn().mockReturnValue({
+            doc: vi.fn().mockReturnValue({
+              get: vi.fn().mockResolvedValue(mockNegocioDoc),
+            }),
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        const ahora = new Date('2026-11-10T00:00:00.000Z');
+        await expect(
+          servicio.crearBloqueo(
+            usuarioNegocio,
+            { fechaInicio: '2026-11-02' },
+            ahora,
+          ),
+        ).rejects.toThrow(BadRequestException);
+      });
+    });
+
+    describe('listarMisBloqueos', () => {
+      it('devuelve los bloqueos activos que todavía no terminan, ordenados cronológicamente por inicio', async () => {
+        const ahora = new Date('2026-11-02T12:00:00.000Z');
+
+        const docs = [
+          {
+            id: 'blk-2',
+            data: () => ({
+              inicio: new Date('2026-11-05T06:00:00.000Z'),
+              fin: new Date('2026-11-06T06:00:00.000Z'),
+              motivo: 'Congreso',
+              activo: true,
+            }),
+          },
+          {
+            id: 'blk-1',
+            data: () => ({
+              inicio: new Date('2026-11-03T06:00:00.000Z'),
+              fin: new Date('2026-11-04T06:00:00.000Z'),
+              motivo: null,
+              activo: true,
+            }),
+          },
+          {
+            id: 'blk-pasado',
+            data: () => ({
+              inicio: new Date('2026-11-01T06:00:00.000Z'),
+              fin: new Date('2026-11-02T06:00:00.000Z'), // ya terminó antes de las 12:00
+              motivo: 'Pasado',
+              activo: true,
+            }),
+          },
+        ];
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  collection: vi.fn((subCol: string) => {
+                    if (subCol === 'bloqueos') {
+                      return {
+                        where: vi.fn().mockReturnThis(),
+                        get: vi.fn().mockResolvedValue({ docs }),
+                      };
+                    }
+                    return {};
+                  }),
+                })),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        const resultado = await servicio.listarMisBloqueos(usuarioNegocio, ahora);
+
+        expect(resultado).toHaveLength(2);
+        expect(resultado[0].id).toBe('blk-1');
+        expect(resultado[1].id).toBe('blk-2');
+        expect(resultado[0].inicio).toBe('2026-11-03T06:00:00.000Z');
+      });
+
+      it('lanza 403 Forbidden si el usuario es cliente', async () => {
+        const servicio = new NegociosService({} as unknown as FirebaseService);
+        await expect(
+          servicio.listarMisBloqueos(usuarioCliente, fechaReferencia),
+        ).rejects.toThrow(ForbiddenException);
+      });
+    });
+
+    describe('quitarBloqueo', () => {
+      it('desactiva el bloqueo (activo: false, actualizadoEn) exitosamente', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true }),
+        };
+
+        const mockBloqueoDoc = {
+          exists: true,
+          data: () => ({ activo: true }),
+        };
+
+        const updateMock = vi.fn().mockResolvedValue(undefined);
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                  collection: vi.fn((subCol: string) => {
+                    if (subCol === 'bloqueos') {
+                      return {
+                        doc: vi.fn(() => ({
+                          get: vi.fn().mockResolvedValue(mockBloqueoDoc),
+                          update: updateMock,
+                        })),
+                      };
+                    }
+                    return {};
+                  }),
+                })),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        await servicio.quitarBloqueo(usuarioNegocio, 'blk-123');
+
+        expect(updateMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            activo: false,
+          }),
+        );
+      });
+
+      it('lanza 404 NotFound si el bloqueo no existe en este negocio', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true }),
+        };
+
+        const mockBloqueoDoc = {
+          exists: false,
+          data: () => null,
+        };
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                  collection: vi.fn(() => ({
+                    doc: vi.fn(() => ({
+                      get: vi.fn().mockResolvedValue(mockBloqueoDoc),
+                    })),
+                  })),
+                })),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        await expect(
+          servicio.quitarBloqueo(usuarioNegocio, 'blk-inexistente'),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('lanza 404 NotFound si el bloqueo ya estaba inactivo', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: true }),
+        };
+
+        const mockBloqueoDoc = {
+          exists: true,
+          data: () => ({ activo: false }),
+        };
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                  collection: vi.fn(() => ({
+                    doc: vi.fn(() => ({
+                      get: vi.fn().mockResolvedValue(mockBloqueoDoc),
+                    })),
+                  })),
+                })),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        await expect(
+          servicio.quitarBloqueo(usuarioNegocio, 'blk-ya-inactivo'),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('lanza 403 Forbidden si el negocio está desactivado (RN-08)', async () => {
+        const mockNegocioDoc = {
+          exists: true,
+          data: () => ({ activo: false }),
+        };
+
+        const fakeFirestore = {
+          collection: vi.fn((colName: string) => {
+            if (colName === 'negocios') {
+              return {
+                doc: vi.fn(() => ({
+                  get: vi.fn().mockResolvedValue(mockNegocioDoc),
+                })),
+              };
+            }
+            return {};
+          }),
+        };
+
+        const servicio = new NegociosService({
+          firestore: () => fakeFirestore,
+        } as unknown as FirebaseService);
+
+        await expect(
+          servicio.quitarBloqueo(usuarioNegocio, 'blk-123'),
+        ).rejects.toThrow(ForbiddenException);
+      });
+
+      it('lanza 403 Forbidden si el usuario es cliente', async () => {
+        const servicio = new NegociosService({} as unknown as FirebaseService);
+        await expect(
+          servicio.quitarBloqueo(usuarioCliente, 'blk-123'),
+        ).rejects.toThrow(ForbiddenException);
+      });
+    });
+  });
 });

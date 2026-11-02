@@ -9,10 +9,12 @@ import {
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import type { ActualizarHorarioDto } from './dto/actualizar-horario.dto.js';
 import type { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
 import type { CategoriaDto } from './dto/categoria.dto.js';
 import type { CrearServicioDto } from './dto/crear-servicio.dto.js';
 import type { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
+import type { RespuestaHorarioDto } from './dto/respuesta-horario.dto.js';
 import type { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
 import type { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import type { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
@@ -25,6 +27,20 @@ import type {
   RespuestaDetalleServicioPublicoDto,
   RespuestaServicioPublicoDto,
 } from './dto/respuesta-servicio-publico.dto.js';
+import {
+  calcularPeriodoBloqueoUtc,
+  fechaAUtcDate,
+} from './bloqueos-tiempo.util.js';
+import {
+  DIAS_HORARIO,
+  horaAMinutos,
+  normalizarZonaHoraria,
+  reservaFueraDeHorario,
+  type DiaHorario,
+  type HorarioSemanal,
+} from './horario-tiempo.util.js';
+import type { CrearBloqueoDto } from './dto/crear-bloqueo.dto.js';
+import type { RespuestaBloqueoDto } from './dto/respuesta-bloqueo.dto.js';
 
 export const CAMPOS_PERFIL_COMPLETO = [
   'nombre',
@@ -498,6 +514,229 @@ export class NegociosService {
   }
 
   /**
+   * Consulta el horario semanal de atención del negocio propio
+   * (GET /negocios/mio/horario). Si todavía no se ha guardado, responde
+   * `{ configurado: false, dias: null }` (MVP-10).
+   */
+  async obtenerHorarioMio(
+    usuario?: UsuarioAutenticado,
+  ): Promise<RespuestaHorarioDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const snapshot = await db
+      .collection('negocios')
+      .doc(uid)
+      .collection('horario')
+      .doc('semana')
+      .get();
+
+    if (!snapshot.exists) {
+      return { configurado: false, dias: null };
+    }
+
+    return {
+      configurado: true,
+      dias: this.normalizarHorarioGuardado(snapshot.data() ?? {}),
+    };
+  }
+
+  /**
+   * Guarda el horario semanal de atención del negocio propio
+   * (PUT /negocios/mio/horario). Recibe los 7 días y valida las horas.
+   *
+   * Antes de guardar busca reservas pendientes o confirmadas que todavía no
+   * ocurren y que quedarían fuera del nuevo horario. Si existen y no se envía
+   * `confirmar=true`, responde 409 y no guarda nada. En ningún caso modifica
+   * el estado de las reservas (MVP-10, RN-25, RN-26, RN-27, RN-28, RN-34).
+   */
+  async actualizarHorarioMio(
+    usuario: UsuarioAutenticado | undefined,
+    dto: ActualizarHorarioDto,
+    confirmar = false,
+    fechaReferencia?: Date,
+  ): Promise<RespuestaHorarioDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const negocioRef = db.collection('negocios').doc(uid);
+    const negocioDoc = await negocioRef.get();
+    const datosNegocio = negocioDoc.exists ? (negocioDoc.data() ?? {}) : {};
+
+    this.validarNegocioActivo(
+      datosNegocio,
+      'El negocio está desactivado y no puede modificar su horario (RN-08).',
+    );
+
+    const zonaHoraria = normalizarZonaHoraria(
+      datosNegocio.zonaHoraria as string | undefined,
+    );
+    const dias = this.validarYNormalizarHorario(dto);
+    const tieneHorario = DIAS_HORARIO.some((dia) => dias[dia] !== null);
+
+    // La consulta usa el índice negocioId + estado + inicio de firestore.indexes.json.
+    const ahora = fechaReferencia ?? new Date();
+    const reservasSnapshot = await db
+      .collection('reservas')
+      .where('negocioId', '==', uid)
+      .where('estado', 'in', ['pendiente', 'confirmada'])
+      .where('inicio', '>=', ahora)
+      .orderBy('inicio', 'asc')
+      .get();
+
+    const reservasFuera: Array<{
+      id: string;
+      folio: string;
+      inicio: string;
+      fin: string;
+      servicio: { nombre: string };
+      estado: string;
+    }> = [];
+
+    for (const doc of reservasSnapshot.docs) {
+      const datos = doc.data();
+      if (!datos.inicio || !datos.fin) {
+        continue;
+      }
+
+      const inicio = fechaAUtcDate(datos.inicio);
+      const fin = fechaAUtcDate(datos.fin);
+      if (
+        Number.isNaN(inicio.getTime()) ||
+        Number.isNaN(fin.getTime()) ||
+        !reservaFueraDeHorario(inicio, fin, dias, zonaHoraria)
+      ) {
+        continue;
+      }
+
+      reservasFuera.push({
+        id: doc.id,
+        folio: (datos.folio as string) ?? '',
+        inicio: inicio.toISOString(),
+        fin: fin.toISOString(),
+        servicio: {
+          nombre: (datos.servicio?.nombre as string) ?? '',
+        },
+        estado: (datos.estado as string) ?? '',
+      });
+    }
+
+    if (reservasFuera.length > 0 && !confirmar) {
+      throw new ConflictException({
+        statusCode: 409,
+        message:
+          'No se puede guardar el horario porque existen reservas activas que quedarían fuera del nuevo horario.',
+        reservas: reservasFuera,
+      });
+    }
+
+    const horarioRef = negocioRef.collection('horario').doc('semana');
+    const batch = db.batch();
+    batch.set(horarioRef, {
+      ...dias,
+      actualizadoEn: FieldValue.serverTimestamp(),
+    });
+    batch.set(
+      negocioRef,
+      {
+        tieneHorario,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    await batch.commit();
+
+    return { configurado: true, dias };
+  }
+
+  private validarYNormalizarHorario(dto: ActualizarHorarioDto): HorarioSemanal {
+    const dias = {} as HorarioSemanal;
+
+    for (const dia of DIAS_HORARIO) {
+      const valor: unknown = dto[dia];
+
+      if (valor === undefined) {
+        throw this.errorHorarioDia(
+          dia,
+          `El día ${dia} es obligatorio (use null si es de descanso).`,
+        );
+      }
+
+      if (valor === null) {
+        dias[dia] = null;
+        continue;
+      }
+
+      if (typeof valor !== 'object' || Array.isArray(valor)) {
+        throw this.errorHorarioDia(
+          dia,
+          `El horario del ${dia} debe ser null o un objeto { abre, cierra }.`,
+        );
+      }
+
+      const intervalo = valor as Record<string, unknown>;
+      const abre = horaAMinutos(intervalo.abre);
+      const cierra = horaAMinutos(intervalo.cierra);
+
+      if (abre === null || cierra === null) {
+        throw this.errorHorarioDia(
+          dia,
+          `El horario del ${dia} debe usar horas en formato HH:mm (00:00 a 23:59).`,
+        );
+      }
+
+      if (cierra <= abre) {
+        throw this.errorHorarioDia(
+          dia,
+          `La hora de cierre del ${dia} debe ser posterior a la hora de apertura.`,
+        );
+      }
+
+      dias[dia] = {
+        abre: intervalo.abre as string,
+        cierra: intervalo.cierra as string,
+      };
+    }
+
+    return dias;
+  }
+
+  private errorHorarioDia(
+    dia: DiaHorario,
+    mensaje: string,
+  ): BadRequestException {
+    return new BadRequestException({
+      statusCode: 400,
+      message: mensaje,
+      error: 'Bad Request',
+      dia,
+      camposConError: [dia],
+    });
+  }
+
+  private normalizarHorarioGuardado(
+    datos: Record<string, any>,
+  ): HorarioSemanaDto {
+    const horario = {} as HorarioSemanaDto;
+
+    for (const dia of DIAS_HORARIO) {
+      const valor = datos[dia];
+      if (
+        valor &&
+        typeof valor === 'object' &&
+        typeof valor.abre === 'string' &&
+        typeof valor.cierra === 'string'
+      ) {
+        horario[dia] = { abre: valor.abre, cierra: valor.cierra };
+      } else {
+        horario[dia] = null;
+      }
+    }
+
+    return horario;
+  }
+
+  /**
    * Retorna el catálogo ordenado de categorías activas (GET /categorias).
    */
   async listarCategorias(): Promise<CategoriaDto[]> {
@@ -539,13 +778,17 @@ export class NegociosService {
     const negocioDoc = await db.collection('negocios').doc(id).get();
 
     if (!negocioDoc.exists) {
-      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Negocio no encontrado o no está disponible.',
+      );
     }
 
     const datos = negocioDoc.data() ?? {};
 
     if (datos.visible !== true) {
-      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Negocio no encontrado o no está disponible.',
+      );
     }
 
     // Consultamos el horario semanal configurado en negocios/{id}/horario/semana (MVP-10)
@@ -581,10 +824,14 @@ export class NegociosService {
       domingo: horarioPorDia('domingo'),
     };
 
-    // aceptaReservas se calcula como en MVP-13 (horario configurado y reservas sin pausa, RN-13, RN-25)
-    const tieneHorarioConfigurado = Boolean(
-      datos.tieneHorario || horarioDoc.exists,
-    );
+    // aceptaReservas se calcula como en MVP-13 (horario configurado y reservas sin pausa, RN-13, RN-25).
+    // Si el negocio guardó los 7 días como descanso, tieneHorario es false y no
+    // debe marcar que acepta reservas aunque exista el documento de horario.
+    // El fallback a horarioDoc.exists solo aplica a datos anteriores a MVP-10.
+    const tieneHorarioConfigurado =
+      datos.tieneHorario === true ||
+      ((datos.tieneHorario === undefined || datos.tieneHorario === null) &&
+        horarioDoc.exists);
     const reservasSinPausa = datos.aceptaReservas !== false;
     const aceptaReservas = tieneHorarioConfigurado && reservasSinPausa;
 
@@ -611,7 +858,9 @@ export class NegociosService {
     datosNegocio: Record<string, any>,
   ): void {
     if (datosNegocio.visible !== true || datosNegocio.activo === false) {
-      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Negocio no encontrado o no está disponible.',
+      );
     }
   }
 
@@ -628,7 +877,9 @@ export class NegociosService {
 
     const negocioDoc = await db.collection('negocios').doc(negocioId).get();
     if (!negocioDoc.exists) {
-      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Negocio no encontrado o no está disponible.',
+      );
     }
 
     this.validarNegocioPublicoDisponible(negocioDoc.data() ?? {});
@@ -640,15 +891,17 @@ export class NegociosService {
       .where('activo', '==', true)
       .get();
 
-    const servicios: RespuestaServicioPublicoDto[] = snapshot.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        nombre: (data.nombre as string | undefined) ?? '',
-        precio: Number(data.precio ?? 0),
-        duracionMin: Number(data.duracionMin ?? 0),
-      };
-    });
+    const servicios: RespuestaServicioPublicoDto[] = snapshot.docs.map(
+      (doc) => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          nombre: (data.nombre as string | undefined) ?? '',
+          precio: Number(data.precio ?? 0),
+          duracionMin: Number(data.duracionMin ?? 0),
+        };
+      },
+    );
 
     // Ordenamiento por nombre alfabéticamente (A-Z) en memoria
     // para evitar requerir índices compuestos en Firestore
@@ -672,7 +925,9 @@ export class NegociosService {
 
     const negocioDoc = await db.collection('negocios').doc(negocioId).get();
     if (!negocioDoc.exists) {
-      throw new NotFoundException('Negocio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Negocio no encontrado o no está disponible.',
+      );
     }
 
     this.validarNegocioPublicoDisponible(negocioDoc.data() ?? {});
@@ -685,12 +940,16 @@ export class NegociosService {
       .get();
 
     if (!servicioDoc.exists) {
-      throw new NotFoundException('Servicio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Servicio no encontrado o no está disponible.',
+      );
     }
 
     const data = servicioDoc.data() ?? {};
     if (data.activo !== true) {
-      throw new NotFoundException('Servicio no encontrado o no está disponible.');
+      throw new NotFoundException(
+        'Servicio no encontrado o no está disponible.',
+      );
     }
 
     return {
@@ -700,6 +959,184 @@ export class NegociosService {
       precio: Number(data.precio ?? 0),
       duracionMin: Number(data.duracionMin ?? 0),
     };
+  }
+
+  /**
+   * Crea un bloqueo de fecha u horario para el negocio propio (POST /negocios/mio/bloqueos).
+   * Tres formas: fecha completa, rango de fechas u horas dentro de un día (RN-32).
+   * Convierte la hora local del negocio (zonaHoraria) a UTC (RN-33, RN-34).
+   * Valida que no se traslape con reservas activas (pendientes o confirmadas) (409).
+   */
+  async crearBloqueo(
+    usuario: UsuarioAutenticado | undefined,
+    dto: CrearBloqueoDto,
+    fechaReferencia?: Date,
+  ): Promise<RespuestaBloqueoDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const negocioDoc = await db.collection('negocios').doc(uid).get();
+    const datosNegocio = negocioDoc.exists ? (negocioDoc.data() ?? {}) : {};
+
+    this.validarNegocioActivo(
+      datosNegocio,
+      'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+    );
+
+    const zonaHoraria =
+      (datosNegocio.zonaHoraria as string | undefined) ?? 'America/Mexico_City';
+
+    const { inicioUtc, finUtc, motivo } = calcularPeriodoBloqueoUtc(
+      dto,
+      zonaHoraria,
+      fechaReferencia,
+    );
+
+    // Búsqueda de reservas activas (pendiente o confirmada) que se traslapen
+    // Condición de traslape: reserva.inicio < bloqueo.fin && reserva.fin > bloqueo.inicio
+    const reservasSnapshot = await db
+      .collection('reservas')
+      .where('negocioId', '==', uid)
+      .where('estado', 'in', ['pendiente', 'confirmada'])
+      .get();
+
+    const reservasTraslapadas = reservasSnapshot.docs
+      .map((doc) => {
+        const d = doc.data();
+        const rInicio = fechaAUtcDate(d.inicio);
+        const rFin = fechaAUtcDate(d.fin);
+        return {
+          id: doc.id,
+          folio: (d.folio as string) ?? '',
+          inicio: rInicio.toISOString(),
+          fin: rFin.toISOString(),
+          servicio: {
+            nombre: (d.servicio?.nombre as string) ?? '',
+          },
+          estado: (d.estado as string) ?? '',
+          _rInicio: rInicio,
+          _rFin: rFin,
+        };
+      })
+      .filter((r) => r._rInicio < finUtc && r._rFin > inicioUtc)
+      .map(({ _rInicio, _rFin, ...resto }) => resto);
+
+    if (reservasTraslapadas.length > 0) {
+      throw new ConflictException({
+        statusCode: 409,
+        message:
+          'No se puede crear el bloqueo porque existen reservas activas en el período seleccionado.',
+        reservas: reservasTraslapadas,
+      });
+    }
+
+    const bloqueosColRef = db
+      .collection('negocios')
+      .doc(uid)
+      .collection('bloqueos');
+    const nuevoBloqueoRef = bloqueosColRef.doc();
+
+    await nuevoBloqueoRef.set({
+      inicio: Timestamp.fromDate(inicioUtc),
+      fin: Timestamp.fromDate(finUtc),
+      motivo,
+      activo: true,
+      creadoEn: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      id: nuevoBloqueoRef.id,
+      inicio: inicioUtc.toISOString(),
+      fin: finUtc.toISOString(),
+      motivo,
+    };
+  }
+
+  /**
+   * Lista los bloqueos activos que todavía no terminan del negocio propio (GET /negocios/mio/bloqueos).
+   * Ordenados cronológicamente por inicio.
+   */
+  async listarMisBloqueos(
+    usuario: UsuarioAutenticado | undefined,
+    fechaReferencia?: Date,
+  ): Promise<RespuestaBloqueoDto[]> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const snapshot = await db
+      .collection('negocios')
+      .doc(uid)
+      .collection('bloqueos')
+      .where('activo', '==', true)
+      .get();
+
+    const ahora = fechaReferencia ?? new Date();
+    const items: RespuestaBloqueoDto[] = [];
+
+    for (const doc of snapshot.docs) {
+      const d = doc.data();
+      const finDate = fechaAUtcDate(d.fin);
+      if (finDate.getTime() > ahora.getTime()) {
+        items.push({
+          id: doc.id,
+          inicio: fechaAUtcDate(d.inicio).toISOString(),
+          fin: finDate.toISOString(),
+          motivo: (d.motivo as string | null) ?? null,
+        });
+      }
+    }
+
+    items.sort(
+      (a, b) => new Date(a.inicio).getTime() - new Date(b.inicio).getTime(),
+    );
+
+    return items;
+  }
+
+  /**
+   * Quita un bloqueo del negocio propio (DELETE /negocios/mio/bloqueos/:id).
+   * Marca activo: false y actualizadoEn. Responde 204.
+   * Si no existe o no pertenece al negocio del token, responde 404.
+   */
+  async quitarBloqueo(
+    usuario: UsuarioAutenticado | undefined,
+    bloqueoId: string,
+  ): Promise<void> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const db = this.firebase.firestore();
+
+    const docNegocio = await db.collection('negocios').doc(uid).get();
+    if (docNegocio.exists) {
+      this.validarNegocioActivo(
+        docNegocio.data() ?? {},
+        'El negocio está desactivado y no puede realizar modificaciones (RN-08).',
+      );
+    }
+
+    const bloqueoRef = db
+      .collection('negocios')
+      .doc(uid)
+      .collection('bloqueos')
+      .doc(bloqueoId);
+
+    const snap = await bloqueoRef.get();
+    if (!snap.exists) {
+      throw new NotFoundException(
+        'El bloqueo no existe en el negocio autenticado.',
+      );
+    }
+
+    const data = snap.data() ?? {};
+    if (data.activo === false) {
+      throw new NotFoundException(
+        'El bloqueo no existe o ya ha sido quitado previamente.',
+      );
+    }
+
+    await bloqueoRef.update({
+      activo: false,
+      actualizadoEn: FieldValue.serverTimestamp(),
+    });
   }
 
   /**
