@@ -1,10 +1,13 @@
 /**
  * Doble de Firestore en memoria para pruebas de reservas.
  *
- * `runTransaction` ejecuta las transacciones una tras otra (aislamiento
- * serializable, como garantiza Firestore) y aplica las escrituras al final.
- * Lo que se lea FUERA de la transacción no queda protegido, igual que en
- * Firestore real; así las pruebas detectan una verificación hecha fuera.
+ * Las transacciones corren a la vez (se intercalan en cada lectura) y aplican
+ * sus escrituras al confirmar. Modela el conflicto por documento: si otra
+ * transacción escribió un documento que esta leyó, esta se aborta y se
+ * reintenta (hasta `INTENTOS_TRANSACCION`, como el SDK); al agotarlos falla con
+ * código ABORTED (10). Las consultas NO quedan protegidas (no hay bloqueo de
+ * rangos): es el peor caso, y obliga a que la exclusión venga de escribir un
+ * documento común. Lo leído fuera de la transacción tampoco queda protegido.
  */
 
 type Datos = Record<string, any>;
@@ -18,16 +21,40 @@ const ceder = () => new Promise<void>((resolver) => setImmediate(resolver));
 
 let contadorIds = 0;
 
+export const INTENTOS_TRANSACCION = 5;
+
+/** Error que devuelve Firestore al agotar los reintentos de una transacción. */
+export class ErrorTransaccionAbortada extends Error {
+  readonly code = 10; // ABORTED
+  constructor() {
+    super('10 ABORTED: Too much contention on these documents.');
+  }
+}
+
+class ConflictoDeTransaccion extends Error {}
+
 export class FirestoreEnMemoria {
   readonly almacen = new Map<string, Datos>();
-  private cola: Promise<unknown> = Promise.resolve();
+  /** Versión de cada documento; sube en cada escritura confirmada. */
+  readonly versiones = new Map<string, number>();
+  /** Intentos de transacción iniciados (incluye reintentos). */
+  intentos = 0;
 
   collection(nombre: string): Coleccion {
     return new Coleccion(this, nombre);
   }
 
   sembrar(ruta: string, datos: Datos): void {
+    this.escribir(ruta, datos);
+  }
+
+  escribir(ruta: string, datos: Datos): void {
     this.almacen.set(ruta, { ...datos });
+    this.versiones.set(ruta, (this.versiones.get(ruta) ?? 0) + 1);
+  }
+
+  version(ruta: string): number {
+    return this.versiones.get(ruta) ?? 0;
   }
 
   documentos(coleccion: string): Array<{ ruta: string; datos: Datos }> {
@@ -40,16 +67,22 @@ export class FirestoreEnMemoria {
       .map(([ruta, datos]) => ({ ruta, datos }));
   }
 
-  runTransaction<T>(operacion: (tx: Transaccion) => Promise<T>): Promise<T> {
-    const ejecutar = async () => {
+  async runTransaction<T>(
+    operacion: (tx: Transaccion) => Promise<T>,
+  ): Promise<T> {
+    for (let intento = 0; intento < INTENTOS_TRANSACCION; intento++) {
+      this.intentos++;
       const tx = new Transaccion(this);
       const resultado = await operacion(tx);
-      tx.confirmar();
-      return resultado;
-    };
-    const turno = this.cola.then(ejecutar, ejecutar);
-    this.cola = turno.catch(() => undefined);
-    return turno;
+      try {
+        tx.confirmar();
+        return resultado;
+      } catch (error) {
+        if (!(error instanceof ConflictoDeTransaccion)) throw error;
+        await ceder();
+      }
+    }
+    throw new ErrorTransaccionAbortada();
   }
 }
 
@@ -134,6 +167,7 @@ class Documento {
 
 export class Transaccion {
   private readonly escrituras: Array<() => void> = [];
+  private readonly leidos = new Map<string, number>();
 
   constructor(private readonly db: FirestoreEnMemoria) {}
 
@@ -143,6 +177,9 @@ export class Transaccion {
         'Firestore exige leer antes de escribir en la transacción.',
       );
     }
+    if (objetivo instanceof Documento) {
+      this.leidos.set(objetivo.path, this.db.version(objetivo.path));
+    }
     return objetivo.get();
   }
 
@@ -151,7 +188,7 @@ export class Transaccion {
       if (this.db.almacen.has(ref.path)) {
         throw new Error(`El documento ${ref.path} ya existe.`);
       }
-      this.db.almacen.set(ref.path, { ...datos });
+      this.db.escribir(ref.path, datos);
     });
     return this;
   }
@@ -162,12 +199,18 @@ export class Transaccion {
       if (!actual) {
         throw new Error(`El documento ${ref.path} no existe.`);
       }
-      this.db.almacen.set(ref.path, { ...actual, ...datos });
+      this.db.escribir(ref.path, { ...actual, ...datos });
     });
     return this;
   }
 
+  /** Confirma de forma atómica o lanza conflicto si otro escribió lo leído. */
   confirmar(): void {
+    for (const [ruta, version] of this.leidos) {
+      if (this.db.version(ruta) !== version) {
+        throw new ConflictoDeTransaccion(ruta);
+      }
+    }
     for (const escritura of this.escrituras) escritura();
   }
 }
