@@ -1,10 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { FieldPath } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import type {
   DocumentSnapshot,
   Query,
@@ -26,6 +27,12 @@ import type {
   ClienteDetalleReservaDto,
   RespuestaDetalleReservaNegocioDto,
 } from './dto/respuesta-detalle-reserva-negocio.dto.js';
+import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import type { RechazarReservaDto } from './dto/rechazar-reserva.dto.js';
+import {
+  type HorarioSemanal,
+  reservaFueraDeHorario,
+} from '../negocios/horario-tiempo.util.js';
 import {
   calcularSegundosRestantes,
   estadoEfectivo,
@@ -77,7 +84,14 @@ type FiltroEfectivo = (documento: QueryDocumentSnapshot) => boolean;
  */
 @Injectable()
 export class ReservasNegocioService {
-  constructor(private readonly firebase: FirebaseService) {}
+  constructor(
+    private readonly firebase: FirebaseService,
+    private readonly disponibilidad?: DisponibilidadService,
+  ) {}
+
+  private get disponibilidadService(): DisponibilidadService {
+    return this.disponibilidad ?? new DisponibilidadService(this.firebase);
+  }
 
   async listar(
     usuario: UsuarioAutenticado | undefined,
@@ -210,6 +224,204 @@ export class ReservasNegocioService {
         typeof datos.observaciones === 'string' ? datos.observaciones : null,
       motivo: typeof datos.motivo === 'string' ? datos.motivo : null,
     };
+  }
+
+  /**
+   * Acepta una solicitud de reserva del negocio autenticado (MVP-24).
+   *
+   * - Solo permite aceptar solicitudes en estado 'pendiente' (RN-49).
+   * - Si la solicitud ya venció por venceEn, responde 409 «La solicitud ya venció y no se puede aceptar ni rechazar.» (RN-59, D5).
+   * - Si está en otro estado, responde 409 «Solo se pueden aceptar o rechazar solicitudes pendientes.» (RN-49, RN-52, RN-53).
+   * - Si la reserva no existe o pertenece a otro negocio, responde 404 «Reserva no encontrada.» (RN-44, RN-46).
+   * - Si el id trae diagonal o es inválido, responde 400 «La reserva no es válida.».
+   * - Verifica que [inicio, fin) siga dentro del horario de atención del negocio con reservaFueraDeHorario (RN-61);
+   *   si no, responde 409 «La reserva ya no está dentro de tu horario de atención. No se puede confirmar.».
+   * - Verifica que no choque con bloqueos activos ni con otra reserva que ocupe horario (RN-56);
+   *   si choca, responde 409 «El horario de esta reserva ya no está disponible. No se puede confirmar.».
+   * - Guarda estado='confirmada', actualizadaEn=ahora y toca actualizadoEn del negocio como candado (RN-40).
+   * - Responde 200 con el detalle actualizado de la reserva (DTO de MVP-23).
+   */
+  async aceptar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const ahora = new Date();
+
+    try {
+      await db.runTransaction(async (tx) => {
+        const reservaRef = db.collection('reservas').doc(id);
+        const snapshot = await tx.get(reservaRef);
+
+        if (!snapshot.exists) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
+
+        const datos = snapshot.data() ?? {};
+        if (datos.negocioId !== negocioId) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
+
+        const estado = estadoEfectivo(datos, ahora);
+        if (estado !== ROL_PENDIENTE) {
+          if (estado === ROL_VENCIDA) {
+            throw new ConflictException(
+              'La solicitud ya venció y no se puede aceptar ni rechazar.',
+            );
+          }
+          throw new ConflictException(
+            'Solo se pueden aceptar o rechazar solicitudes pendientes.',
+          );
+        }
+
+        const negocioRef = db.collection('negocios').doc(negocioId);
+        const negocioDoc = await tx.get(negocioRef);
+        const datosNegocio = negocioDoc.exists ? (negocioDoc.data() ?? {}) : {};
+        const zonaHoraria = normalizarZonaHoraria(
+          datosNegocio.zonaHoraria as string | undefined,
+        );
+
+        const inicio = fechaAUtc(datos.inicio);
+        const fin = fechaAUtc(datos.fin);
+        if (!inicio || !fin) {
+          throw new BadRequestException('La reserva no tiene fechas válidas.');
+        }
+
+        const horarioDoc = await tx.get(
+          negocioRef.collection('horario').doc('semana'),
+        );
+        const datosHorario = (
+          horarioDoc.exists ? (horarioDoc.data() ?? {}) : {}
+        ) as HorarioSemanal;
+
+        if (reservaFueraDeHorario(inicio, fin, datosHorario, zonaHoraria)) {
+          throw new ConflictException(
+            'La reserva ya no está dentro de tu horario de atención. No se puede confirmar.',
+          );
+        }
+
+        await this.disponibilidadService.comprobarHorarioDisponibleParaAceptar(
+          tx,
+          db,
+          negocioId,
+          id,
+          inicio,
+          fin,
+          zonaHoraria,
+          ahora,
+        );
+
+        tx.update(reservaRef, {
+          estado: 'confirmada',
+          actualizadaEn: ahora,
+        });
+
+        tx.update(negocioRef, {
+          actualizadoEn: FieldValue.serverTimestamp(),
+        });
+      });
+    } catch (error) {
+      if (esTransaccionAbortada(error)) {
+        throw new ConflictException(
+          'El horario elegido ya no está disponible. Elige otro horario.',
+        );
+      }
+      throw error;
+    }
+
+    return this.obtenerDetalle(usuario, id);
+  }
+
+  /**
+   * Rechaza una solicitud de reserva del negocio autenticado con un motivo obligatorio (MVP-24).
+   *
+   * - Solo permite rechazar solicitudes en estado 'pendiente' (RN-49).
+   * - Si la solicitud ya venció por venceEn, responde 409 «La solicitud ya venció y no se puede aceptar ni rechazar.» (RN-59, D5).
+   * - Si está en otro estado, responde 409 «Solo se pueden aceptar o rechazar solicitudes pendientes.» (RN-49, RN-52, RN-53).
+   * - Si la reserva no existe o pertenece a otro negocio, responde 404 «Reserva no encontrada.» (RN-44, RN-46).
+   * - Si el id trae diagonal o es inválido, responde 400 «La reserva no es válida.».
+   * - Motivo obligatorio de 1 a 500 caracteres (RN-56).
+   * - Guarda estado='rechazada', motivo y actualizadaEn=ahora. El horario se libera (RN-41, D2).
+   * - Responde 200 con el detalle actualizado de la reserva (DTO de MVP-23).
+   */
+  async rechazar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+    dto: RechazarReservaDto,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const motivo = dto?.motivo?.trim();
+    if (!motivo) {
+      throw new BadRequestException('El motivo es obligatorio.');
+    }
+    if (motivo.length > 500) {
+      throw new BadRequestException(
+        'El motivo no puede exceder los 500 caracteres.',
+      );
+    }
+
+    const db = this.firebase.firestore();
+    const ahora = new Date();
+
+    try {
+      await db.runTransaction(async (tx) => {
+        const reservaRef = db.collection('reservas').doc(id);
+        const snapshot = await tx.get(reservaRef);
+
+        if (!snapshot.exists) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
+
+        const datos = snapshot.data() ?? {};
+        if (datos.negocioId !== negocioId) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
+
+        const estado = estadoEfectivo(datos, ahora);
+        if (estado !== ROL_PENDIENTE) {
+          if (estado === ROL_VENCIDA) {
+            throw new ConflictException(
+              'La solicitud ya venció y no se puede aceptar ni rechazar.',
+            );
+          }
+          throw new ConflictException(
+            'Solo se pueden aceptar o rechazar solicitudes pendientes.',
+          );
+        }
+
+        tx.update(reservaRef, {
+          estado: 'rechazada',
+          motivo,
+          actualizadaEn: ahora,
+        });
+      });
+    } catch (error) {
+      if (esTransaccionAbortada(error)) {
+        throw new ConflictException(
+          'El horario elegido ya no está disponible. Elige otro horario.',
+        );
+      }
+      throw error;
+    }
+
+    return this.obtenerDetalle(usuario, id);
   }
 
   private async leerSimple(
@@ -602,4 +814,9 @@ export class ReservasNegocioService {
   private servicioDe(valor: unknown): ServicioReservaDto {
     return servicioDe(valor);
   }
+}
+/** Código gRPC ABORTED (10) con el que Firestore agota los reintentos. */
+function esTransaccionAbortada(error: unknown): boolean {
+  const codigo = (error as { code?: unknown } | null)?.code;
+  return codigo === 10 || codigo === 'aborted' || codigo === 'ABORTED';
 }
