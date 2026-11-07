@@ -12,7 +12,6 @@ import type {
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import {
-  ESTADOS_RESERVA,
   type EstadoReserva,
   type ListarReservasNegocioDto,
 } from './dto/listar-reservas-negocio.dto.js';
@@ -20,8 +19,14 @@ import type {
   ClienteReservaDto,
   ReservaNegocioDto,
   RespuestaReservasNegocioDto,
-  ServicioReservaDto,
 } from './dto/respuesta-reserva-negocio.dto.js';
+import {
+  calcularSegundosRestantes,
+  estadoEfectivo,
+  ROL_PENDIENTE,
+  ROL_VENCIDA,
+  servicioDe,
+} from './estado-efectivo.util.js';
 import {
   esFechaCalendario,
   fechaAUtc,
@@ -37,9 +42,6 @@ const ESTADOS_NO_PENDIENTES: EstadoReserva[] = [
   'cancelada',
   'completada',
 ];
-
-const ROL_PENDIENTE = 'pendiente';
-const ROL_VENCIDA = 'rechazada_vencimiento';
 
 interface RangoConsulta {
   desde?: Date;
@@ -131,7 +133,7 @@ export class ReservasNegocioService {
     const filtroEfectivo =
       estadoBuscado === ROL_PENDIENTE || estadoBuscado === ROL_VENCIDA
         ? (documento: QueryDocumentSnapshot) =>
-            this.estadoEfectivo(documento.data(), ahora) === estadoBuscado
+            estadoEfectivo(documento.data(), ahora) === estadoBuscado
         : undefined;
 
     return this.leerPagina(consulta, filtro.limite, filtroEfectivo);
@@ -178,7 +180,7 @@ export class ReservasNegocioService {
         consultaPendientes,
         filtro.limite + 1,
         (documento) =>
-          this.estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE,
+          estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE,
       );
       documentos.push(...pendientes.documentos);
     }
@@ -201,7 +203,7 @@ export class ReservasNegocioService {
         consultaResto,
         faltan,
         (documento) =>
-          this.estadoEfectivo(documento.data(), ahora) !== ROL_PENDIENTE,
+          estadoEfectivo(documento.data(), ahora) !== ROL_PENDIENTE,
       );
       documentos.push(...resto.documentos);
     }
@@ -212,7 +214,7 @@ export class ReservasNegocioService {
       const posicion: CursorPorDefecto = {
         negocioId,
         fase:
-          this.estadoEfectivo(ultimo.data(), ahora) === ROL_PENDIENTE
+          estadoEfectivo(ultimo.data(), ahora) === ROL_PENDIENTE
             ? 'pendiente'
             : 'resto',
         inicio: fechaAUtc(ultimo.data().inicio)!.toISOString(),
@@ -262,7 +264,7 @@ export class ReservasNegocioService {
     return {
       negocioId,
       fase:
-        this.estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE
+        estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE
           ? 'pendiente'
           : 'resto',
       inicio: inicio.toISOString(),
@@ -470,12 +472,10 @@ export class ReservasNegocioService {
     clientes: Map<string, ClienteReservaDto>,
   ): ReservaNegocioDto {
     const datos = documento.data() ?? {};
-    const estadoAlmacenado =
-      typeof datos.estado === 'string' ? datos.estado : '';
     const venceEn = fechaAUtc(datos.venceEn);
-    const estado = this.estadoEfectivo(datos, ahora);
+    const estado = estadoEfectivo(datos, ahora);
 
-    const servicio = this.servicioDe(datos.servicio);
+    const servicio = servicioDe(datos.servicio);
     const clienteUid =
       typeof datos.clienteUid === 'string' ? datos.clienteUid : '';
 
@@ -488,46 +488,7 @@ export class ReservasNegocioService {
       servicio,
       cliente: clientes.get(clienteUid) ?? { nombre: '', telefono: null },
       venceEn: venceEn?.toISOString() ?? null,
-      segundosRestantes:
-        estado === ROL_PENDIENTE && venceEn
-          ? Math.max(0, Math.ceil((venceEn.getTime() - ahora.getTime()) / 1000))
-          : estado === ROL_VENCIDA && estadoAlmacenado === ROL_PENDIENTE
-            ? 0
-            : null,
-    };
-  }
-
-  private estadoEfectivo(datos: unknown, ahora: Date): EstadoReserva {
-    const reserva =
-      typeof datos === 'object' && datos !== null
-        ? (datos as Record<string, unknown>)
-        : {};
-    const estado = reserva.estado;
-
-    if (estado === ROL_PENDIENTE) {
-      const venceEn = fechaAUtc(reserva.venceEn);
-      if (venceEn && venceEn.getTime() <= ahora.getTime()) {
-        return ROL_VENCIDA;
-      }
-      return ROL_PENDIENTE;
-    }
-
-    return ESTADOS_RESERVA.includes(estado as EstadoReserva)
-      ? (estado as EstadoReserva)
-      : ROL_PENDIENTE;
-  }
-
-  private servicioDe(valor: unknown): ServicioReservaDto {
-    const servicio =
-      typeof valor === 'object' && valor !== null
-        ? (valor as Record<string, unknown>)
-        : {};
-    return {
-      id: typeof servicio.id === 'string' ? servicio.id : '',
-      nombre: typeof servicio.nombre === 'string' ? servicio.nombre : '',
-      precio: typeof servicio.precio === 'number' ? servicio.precio : null,
-      duracionMin:
-        typeof servicio.duracionMin === 'number' ? servicio.duracionMin : null,
+      segundosRestantes: calcularSegundosRestantes(datos, estado, ahora),
     };
   }
 }
