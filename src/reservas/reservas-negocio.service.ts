@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { FieldPath } from 'firebase-admin/firestore';
@@ -12,7 +13,6 @@ import type {
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import {
-  ESTADOS_RESERVA,
   type EstadoReserva,
   type ListarReservasNegocioDto,
 } from './dto/listar-reservas-negocio.dto.js';
@@ -22,6 +22,17 @@ import type {
   RespuestaReservasNegocioDto,
   ServicioReservaDto,
 } from './dto/respuesta-reserva-negocio.dto.js';
+import type {
+  ClienteDetalleReservaDto,
+  RespuestaDetalleReservaNegocioDto,
+} from './dto/respuesta-detalle-reserva-negocio.dto.js';
+import {
+  calcularSegundosRestantes,
+  estadoEfectivo,
+  ROL_PENDIENTE,
+  ROL_VENCIDA,
+  servicioDe,
+} from './estado-efectivo.util.js';
 import {
   esFechaCalendario,
   fechaAUtc,
@@ -37,9 +48,6 @@ const ESTADOS_NO_PENDIENTES: EstadoReserva[] = [
   'cancelada',
   'completada',
 ];
-
-const ROL_PENDIENTE = 'pendiente';
-const ROL_VENCIDA = 'rechazada_vencimiento';
 
 interface RangoConsulta {
   desde?: Date;
@@ -112,6 +120,96 @@ export class ReservasNegocioService {
     }
 
     return this.construirRespuesta(pagina, ahora);
+  }
+
+  /**
+   * Consulta el detalle completo de una reserva del negocio autenticado (MVP-23).
+   *
+   * - Solo permite consultar reservas del propio negocio (RN-46).
+   * - Si la reserva no existe o es de otro negocio, responde 404 «Reserva no encontrada.».
+   * - Si el id trae diagonal o es inválido, responde 400 «La reserva no es válida.».
+   * - Incluye estado efectivo (una pendiente vencida viene como rechazada_vencimiento),
+   *   segundosRestantes, servicio (snapshot) y cliente (nombre, teléfono, correo).
+   */
+  async obtenerDetalle(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const snapshot = await this.firebase
+      .firestore()
+      .collection('reservas')
+      .doc(id)
+      .get();
+
+    if (!snapshot.exists) {
+      throw new NotFoundException('Reserva no encontrada.');
+    }
+
+    const datos = snapshot.data() ?? {};
+    if (datos.negocioId !== negocioId) {
+      throw new NotFoundException('Reserva no encontrada.');
+    }
+
+    const ahora = new Date();
+    const estado = estadoEfectivo(datos, ahora);
+    const venceEn = fechaAUtc(datos.venceEn);
+    const segundosRestantes = calcularSegundosRestantes(datos, estado, ahora);
+    const servicio = servicioDe(datos.servicio);
+
+    const clienteUid =
+      typeof datos.clienteUid === 'string' ? datos.clienteUid : '';
+    let cliente: ClienteDetalleReservaDto = {
+      nombre: '',
+      telefono: null,
+      correo: null,
+    };
+
+    if (clienteUid.length > 0) {
+      const usuarioSnapshot = await this.firebase
+        .firestore()
+        .collection('usuarios')
+        .doc(clienteUid)
+        .get();
+      if (usuarioSnapshot.exists) {
+        const datosUsuario = usuarioSnapshot.data() ?? {};
+        cliente = {
+          nombre:
+            typeof datosUsuario.nombre === 'string' ? datosUsuario.nombre : '',
+          telefono:
+            typeof datosUsuario.telefono === 'string'
+              ? datosUsuario.telefono
+              : null,
+          correo:
+            typeof datosUsuario.correo === 'string'
+              ? datosUsuario.correo
+              : null,
+        };
+      }
+    }
+
+    return {
+      id: snapshot.id,
+      folio: typeof datos.folio === 'string' ? datos.folio : '',
+      estado,
+      inicio: fechaAUtc(datos.inicio)?.toISOString() ?? '',
+      fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+      servicio,
+      cliente,
+      venceEn: venceEn?.toISOString() ?? null,
+      segundosRestantes,
+      observaciones:
+        typeof datos.observaciones === 'string' ? datos.observaciones : null,
+      motivo: typeof datos.motivo === 'string' ? datos.motivo : null,
+    };
   }
 
   private async leerSimple(
@@ -498,36 +596,10 @@ export class ReservasNegocioService {
   }
 
   private estadoEfectivo(datos: unknown, ahora: Date): EstadoReserva {
-    const reserva =
-      typeof datos === 'object' && datos !== null
-        ? (datos as Record<string, unknown>)
-        : {};
-    const estado = reserva.estado;
-
-    if (estado === ROL_PENDIENTE) {
-      const venceEn = fechaAUtc(reserva.venceEn);
-      if (venceEn && venceEn.getTime() <= ahora.getTime()) {
-        return ROL_VENCIDA;
-      }
-      return ROL_PENDIENTE;
-    }
-
-    return ESTADOS_RESERVA.includes(estado as EstadoReserva)
-      ? (estado as EstadoReserva)
-      : ROL_PENDIENTE;
+    return estadoEfectivo(datos, ahora);
   }
 
   private servicioDe(valor: unknown): ServicioReservaDto {
-    const servicio =
-      typeof valor === 'object' && valor !== null
-        ? (valor as Record<string, unknown>)
-        : {};
-    return {
-      id: typeof servicio.id === 'string' ? servicio.id : '',
-      nombre: typeof servicio.nombre === 'string' ? servicio.nombre : '',
-      precio: typeof servicio.precio === 'number' ? servicio.precio : null,
-      duracionMin:
-        typeof servicio.duracionMin === 'number' ? servicio.duracionMin : null,
-    };
+    return servicioDe(valor);
   }
 }

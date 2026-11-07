@@ -8,6 +8,7 @@ import { ReservasNegocioService } from '../src/reservas/reservas-negocio.service
 describe('Permisos de reservas del negocio por HTTP', () => {
   let app: INestApplication;
   const listar = vi.fn().mockResolvedValue({ items: [], siguiente: null });
+  const obtenerDetalle = vi.fn().mockResolvedValue({ id: 'res_1' });
   beforeAll(async () => {
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(FirebaseService)
@@ -18,13 +19,14 @@ describe('Permisos de reservas del negocio por HTTP', () => {
         }),
       })
       .overrideProvider(ReservasNegocioService)
-      .useValue({ listar })
+      .useValue({ listar, obtenerDetalle })
       .compile();
     app = modulo.createNestApplication();
     await app.init();
   });
   beforeEach(() => {
     listar.mockClear();
+    obtenerDetalle.mockClear();
   });
   afterAll(async () => {
     await app.close();
@@ -48,6 +50,31 @@ describe('Permisos de reservas del negocio por HTTP', () => {
     expect(listar).toHaveBeenCalledWith(
       expect.objectContaining({ uid: 'n1', tipo: 'negocio' }),
       expect.anything(),
+    );
+  });
+  it('responde 401 sin token al consultar el detalle de una reserva', async () => {
+    await request(app.getHttpServer())
+      .get('/reservas/negocio/res_1')
+      .expect(401);
+    expect(obtenerDetalle).not.toHaveBeenCalled();
+  });
+
+  it('responde 403 para un cliente al consultar el detalle de una reserva', async () => {
+    await request(app.getHttpServer())
+      .get('/reservas/negocio/res_1')
+      .set('Authorization', 'Bearer cliente')
+      .expect(403);
+    expect(obtenerDetalle).not.toHaveBeenCalled();
+  });
+
+  it('permite la cuenta de negocio al consultar detalle y transmite su uid e id', async () => {
+    await request(app.getHttpServer())
+      .get('/reservas/negocio/res_1')
+      .set('Authorization', 'Bearer negocio')
+      .expect(200);
+    expect(obtenerDetalle).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'n1', tipo: 'negocio' }),
+      'res_1',
     );
   });
 });
