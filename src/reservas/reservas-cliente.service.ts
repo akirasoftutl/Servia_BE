@@ -141,7 +141,26 @@ export class ReservasClienteService {
       });
     } catch (error) {
       this.logger.error(
-        `No se pudo crear el aviso de la reserva ${creada.id}.`,
+        `No se pudo crear el aviso al cliente de la reserva ${creada.id}.`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+
+    // MVP-29: el negocio recibe la solicitud nueva. También va después de la
+    // transacción y un fallo solo se registra en el log.
+    try {
+      await this.notificaciones.avisarNuevaSolicitud({
+        negocioId: dto.negocioId,
+        clienteUid,
+        reservaId: creada.id,
+        folio: creada.folio,
+        servicioNombre,
+        inicio,
+        venceEn: new Date(creada.venceEn),
+      });
+    } catch (error) {
+      this.logger.error(
+        `No se pudo crear el aviso al negocio de la reserva ${creada.id}.`,
         error instanceof Error ? error.stack : undefined,
       );
     }

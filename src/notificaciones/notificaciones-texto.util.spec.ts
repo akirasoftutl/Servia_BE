@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cuerpoNuevaSolicitud,
+  cuerpoReservaCanceladaPorCliente,
   cuerpoReservaCanceladaPorNegocio,
   cuerpoReservaConfirmada,
   cuerpoReservaRechazada,
@@ -101,6 +103,34 @@ describe('notificaciones-texto.util (MVP-28)', () => {
       }),
     ).toBe(
       'Tu reserva SRV-7KQ2MX de Corte para el 10/11/2026 a las 10:00 fue cancelada. Motivo: Emergencia',
+    );
+  });
+
+  it('compone el aviso de solicitud nueva para el negocio', () => {
+    expect(
+      cuerpoNuevaSolicitud({
+        cliente: 'Juan Pérez',
+        servicio: 'Corte',
+        inicio: INICIO,
+        venceEn: new Date('2026-11-09T17:00:00.000Z'),
+        zonaHoraria: ZONA,
+      }),
+    ).toBe(
+      'Juan Pérez pidió Corte para el 10/11/2026 a las 10:00. Tienes hasta las 11:00 para responder.',
+    );
+  });
+
+  it('compone el aviso de reserva cancelada por el cliente', () => {
+    expect(
+      cuerpoReservaCanceladaPorCliente({
+        cliente: 'Juan Pérez',
+        folio: 'SRV-7KQ2MX',
+        servicio: 'Corte',
+        inicio: INICIO,
+        zonaHoraria: ZONA,
+      }),
+    ).toBe(
+      'Juan Pérez canceló su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00. El horario quedó libre.',
     );
   });
 });
