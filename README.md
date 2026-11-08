@@ -42,18 +42,37 @@ npm run start:dev         # http://localhost:3000, se recarga al guardar
 | `npm run start:dev` | Correr en desarrollo con recarga automática |
 | `npm run build` y `npm run start:prod` | Compilar y correr la versión compilada |
 | `npm test` | Pruebas unitarias (Vitest) |
-| `npm run test:e2e` | Pruebas de punta a punta (`test/`) |
+| `npm run test:e2e` | Pruebas de punta a punta (`test/`) con el emulador de Firebase |
 | `npm run lint` | Revisar el código (oxlint) |
 | `npm run format` | Dar formato (Prettier) |
 
+### Pruebas e2e con el emulador de Firebase
+
+Las pruebas e2e de registro y sesión usan los emuladores de Authentication y Firestore, no el proyecto real. Necesitas **Node.js 22 o más nuevo**, **Java 21** y npm. No hacen falta credenciales de Firebase.
+
+```bash
+npm ci
+npm run test:e2e
+```
+
+`npm run test:e2e` arranca los emuladores con `firebase emulators:exec`, ejecuta toda la suite e2e y los apaga al terminar. El proyecto de prueba es `demo-servia`, así que no se crea ninguna cuenta en Firebase real.
+
+Si ejecutas Vitest directamente sin los emuladores, las pruebas que los necesitan se omiten. Para levantarlos a mano:
+
+```bash
+npx firebase emulators:start --project demo-servia --only auth,firestore
+```
+
+Con `FIREBASE_AUTH_EMULATOR_HOST` y `FIRESTORE_EMULATOR_HOST` definidos, `FirebaseService` se conecta a los emuladores sin llave de servicio. Sin esas variables se comporta igual que antes.
+
 ## Integración continua
 
-El workflow de GitHub Actions revisa el código con oxlint, ejecuta las pruebas y compila la API en cada pull request hacia `dev` y `main`, y en cada push a esas ramas. Las pruebas no necesitan credenciales de Firebase. Un PR con un error de lint, una prueba fallida o un build roto queda en rojo.
+El workflow de GitHub Actions revisa el código con oxlint, ejecuta las pruebas unitarias, instala Java 21 y ejecuta las pruebas e2e con el emulador, y compila la API en cada pull request hacia `dev` y `main`, y en cada push a esas ramas. Las pruebas no necesitan credenciales de Firebase. Un PR con un error de lint, una prueba fallida o un build roto queda en rojo.
 
 Para correr las mismas revisiones en local:
 
 ```bash
-npm ci && npm run lint && npm test && npm run build
+npm ci && npm run lint && npm test && npm run test:e2e && npm run build
 ```
 
 ## Estructura

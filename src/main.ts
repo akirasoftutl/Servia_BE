@@ -1,26 +1,14 @@
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
-import { exceptionFactoryValidacion } from './comun/validacion/validacion.js';
+import { configurarApp } from './comun/configurar-app.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
 
-  app.enableCors({
-    origin: config.get<string[]>('corsOrigenes'),
-    exposedHeaders: ['X-Servicios-Activos', 'X-Visible'],
-  });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      exceptionFactory: exceptionFactoryValidacion,
-    }),
-  );
+  configurarApp(app, config);
 
   const swagger = new DocumentBuilder()
     .setTitle('API de Servia')

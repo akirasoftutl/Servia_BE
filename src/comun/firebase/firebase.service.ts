@@ -19,6 +19,24 @@ export class FirebaseService {
   constructor(config: ConfigService) {
     const { projectId, clientEmail, privateKey } =
       config.get<Configuracion['firebase']>('firebase') ?? {};
+    const authEmulador = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+    const firestoreEmulador = process.env.FIRESTORE_EMULATOR_HOST;
+
+    if (authEmulador && firestoreEmulador) {
+      // Con los emuladores no se usa llave de servicio. El projectId del
+      // emulador manda sobre el del .env para no escribir en el proyecto real.
+      this.app = initializeApp({
+        projectId:
+          process.env.GCLOUD_PROJECT ??
+          proyectoDelEmulador() ??
+          'demo-servia',
+      });
+      this.logger.log(
+        `Firebase conectado a los emuladores (${authEmulador}, ${firestoreEmulador}).`,
+      );
+      return;
+    }
+
     if (projectId && clientEmail && privateKey) {
       this.app = initializeApp({
         credential: cert({ projectId, clientEmail, privateKey }),
@@ -53,5 +71,23 @@ export class FirebaseService {
       );
     }
     return this.app;
+  }
+}
+
+/** projectId que publica `firebase emulators:exec` en FIREBASE_CONFIG. */
+function proyectoDelEmulador(): string | undefined {
+  const configuracion = process.env.FIREBASE_CONFIG;
+  if (!configuracion) {
+    return undefined;
+  }
+  try {
+    const { projectId } = JSON.parse(configuracion) as {
+      projectId?: unknown;
+    };
+    return typeof projectId === 'string' && projectId.length > 0
+      ? projectId
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
