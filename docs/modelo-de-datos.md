@@ -92,7 +92,7 @@ El documento utiliza como ID el mismo `uid` entregado por Firebase Authenticatio
 
 Subcolección para almacenar tokens de Firebase Cloud Messaging asociados con un usuario.
 
-El ID del documento puede ser un identificador seguro derivado del token; el token real se guarda como campo.
+El ID del documento es el **SHA-256 del token en hexadecimal**; el token real se guarda como campo. Así el token no aparece en la ruta del documento y el mismo token produce siempre el mismo id.
 
 ### Campos
 
@@ -117,6 +117,14 @@ El ID del documento puede ser un identificador seguro derivado del token; el tok
 ```
 
 La API utiliza estos documentos para enviar notificaciones push mediante Firebase Cloud Messaging.
+
+### Reglas
+
+- Registrar el mismo token otra vez es idempotente: conserva `creadoEn` y solo refresca `actualizadoEn` (y lo vuelve a activar si estaba inactivo).
+- Un token solo pertenece a un usuario a la vez. Si se registra un token que estaba activo en otra cuenta, se marca `activo: false` en la cuenta anterior.
+- Al cerrar sesión, la app llama a `DELETE /notificaciones/tokens` y el token queda con `activo: false`.
+- Los tokens que FCM rechaza como no registrados o inválidos también se marcan con `activo: false`.
+- El push usa `notification { title, body }` para que Android lo muestre con la app cerrada y `data { tipo, reservaId, notificacionId }` para que la app navegue al detalle.
 
 ---
 
@@ -648,6 +656,7 @@ firestore.indexes.json
 | `reservas` | `negocioId ASC`, `estado ASC`, `inicio ASC` | Reservas del negocio por estado |
 | `reservas` | `estado ASC`, `venceEn ASC` | Pendientes vencidas |
 | `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
+| `tokens` (grupo de colecciones) | `token ASC` (`COLLECTION_GROUP`) | Buscar el token en todos los usuarios para que pertenezca a uno solo |
 | `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
 | `negocios` | `visible ASC`, `categoriaId ASC`, `nombre ASC` | Lista filtrada por categoría |
 | `negocios` | `visible ASC`, `palabrasClave CONTAINS`, `nombre ASC` | Búsqueda por palabra |

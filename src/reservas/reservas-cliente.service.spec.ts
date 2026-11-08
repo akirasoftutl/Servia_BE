@@ -11,6 +11,7 @@ import {
 } from '../../test/firestore-en-memoria.js';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import type { NotificacionesService } from '../notificaciones/notificaciones.service.js';
 import type { HoraDisponibilidadDto } from '../negocios/dto/respuesta-disponibilidad.dto.js';
 import type { CrearReservaDto } from './dto/crear-reserva.dto.js';
 import { FORMATO_FOLIO } from './folio.util.js';
@@ -61,9 +62,24 @@ function preparar() {
   db.sembrar('negocios/n1/horario/semana', HORARIO);
   const firebase = { firestore: () => db } as unknown as FirebaseService;
   const disponibilidad = new DisponibilidadService(firebase);
-  const servicio = new ReservasClienteService(firebase, disponibilidad);
+  const avisarSolicitudRegistrada = vi.fn().mockResolvedValue(undefined);
+  const notificaciones = {
+    avisarSolicitudRegistrada,
+  } as unknown as NotificacionesService;
+  const servicio = new ReservasClienteService(
+    firebase,
+    disponibilidad,
+    notificaciones,
+  );
   const reservas = () => db.documentos('reservas').map(({ datos }) => datos);
-  return { db, servicio, disponibilidad, reservas };
+  return {
+    db,
+    servicio,
+    disponibilidad,
+    notificaciones,
+    avisarSolicitudRegistrada,
+    reservas,
+  };
 }
 
 beforeEach(() => {
@@ -450,5 +466,40 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
     servicio.generarFolio = () => candidatos.shift()!;
     const respuesta = await servicio.crear(cliente(), solicitud());
     expect(respuesta.folio).toBe('SRV-BBBBBB');
+  });
+
+  it('avisa al cliente después de crear la reserva (MVP-28)', async () => {
+    const { servicio, avisarSolicitudRegistrada } = preparar();
+    const respuesta = await servicio.crear(cliente('c1'), solicitud());
+
+    expect(avisarSolicitudRegistrada).toHaveBeenCalledWith({
+      uid: 'c1',
+      reservaId: respuesta.id,
+      folio: respuesta.folio,
+      servicioNombre: 'Corte',
+      inicio: INICIO_UTC,
+      venceEn: new Date('2026-11-09T17:00:00.000Z'),
+      negocioId: 'n1',
+    });
+  });
+
+  it('si el aviso falla, la reserva se crea igual (MVP-28)', async () => {
+    const { servicio, avisarSolicitudRegistrada, reservas } = preparar();
+    avisarSolicitudRegistrada.mockRejectedValueOnce(
+      new Error('FCM no disponible'),
+    );
+
+    const respuesta = await servicio.crear(cliente(), solicitud());
+
+    expect(respuesta.estado).toBe('pendiente');
+    expect(reservas()).toHaveLength(1);
+  });
+
+  it('no avisa si la reserva no se pudo crear', async () => {
+    const { servicio, avisarSolicitudRegistrada } = preparar();
+    await expect(servicio.crear(undefined, solicitud())).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(avisarSolicitudRegistrada).not.toHaveBeenCalled();
   });
 });

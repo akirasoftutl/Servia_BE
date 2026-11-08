@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import { NotificacionesService } from '../notificaciones/notificaciones.service.js';
 import type { CrearReservaDto } from './dto/crear-reserva.dto.js';
 import type { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
 import { generarFolio } from './folio.util.js';
@@ -27,12 +29,15 @@ const INTENTOS_FOLIO = 5;
  */
 @Injectable()
 export class ReservasClienteService {
+  private readonly logger = new Logger(ReservasClienteService.name);
+
   /** Generador del folio candidato; las pruebas lo sustituyen. */
   generarFolio: () => string = () => generarFolio();
 
   constructor(
     private readonly firebase: FirebaseService,
     private readonly disponibilidad: DisponibilidadService,
+    private readonly notificaciones: NotificacionesService,
   ) {}
 
   async crear(
@@ -53,8 +58,8 @@ export class ReservasClienteService {
     const db = this.firebase.firestore();
     const reservaRef = db.collection('reservas').doc();
 
-    try {
-      return await db.runTransaction(async (tx) => {
+    const { creada, servicioNombre } = await db
+      .runTransaction(async (tx) => {
         const ahora = new Date();
         const { servicioRef, servicio, fin } =
           await this.disponibilidad.comprobarInicioEnTransaccion(
@@ -97,27 +102,51 @@ export class ReservasClienteService {
         });
 
         return {
-          id: reservaRef.id,
-          folio,
-          estado: 'pendiente' as const,
-          inicio: inicio.toISOString(),
-          fin: fin.toISOString(),
-          precio: servicio.precio,
-          duracionMin: servicio.duracionMin,
-          venceEn: venceEn.toISOString(),
+          creada: {
+            id: reservaRef.id,
+            folio,
+            estado: 'pendiente' as const,
+            inicio: inicio.toISOString(),
+            fin: fin.toISOString(),
+            precio: servicio.precio,
+            duracionMin: servicio.duracionMin,
+            venceEn: venceEn.toISOString(),
+          } satisfies RespuestaReservaCreadaDto,
+          servicioNombre: servicio.nombre,
         };
+      })
+      .catch((error: unknown) => {
+        // Firestore reintenta la transacción unas cuantas veces; si la
+        // contención no se resuelve falla con ABORTED. Para el cliente es un
+        // horario que no pudo apartarse: 409 en lugar de 500.
+        if (esTransaccionAbortada(error)) {
+          throw new ConflictException(
+            'El horario elegido ya no está disponible. Elige otro horario.',
+          );
+        }
+        throw error;
+      });
+
+    // MVP-28: el aviso se crea después de la transacción. Un fallo al crear el
+    // aviso o al mandar el push se registra, pero no cambia la respuesta.
+    try {
+      await this.notificaciones.avisarSolicitudRegistrada({
+        uid: clienteUid,
+        reservaId: creada.id,
+        folio: creada.folio,
+        servicioNombre,
+        inicio,
+        venceEn: new Date(creada.venceEn),
+        negocioId: dto.negocioId,
       });
     } catch (error) {
-      // Firestore reintenta la transacción unas cuantas veces; si la contención
-      // no se resuelve falla con ABORTED. Para el cliente es un horario que no
-      // pudo apartarse: 409 en lugar de 500.
-      if (esTransaccionAbortada(error)) {
-        throw new ConflictException(
-          'El horario elegido ya no está disponible. Elige otro horario.',
-        );
-      }
-      throw error;
+      this.logger.error(
+        `No se pudo crear el aviso de la reserva ${creada.id}.`,
+        error instanceof Error ? error.stack : undefined,
+      );
     }
+
+    return creada;
   }
 
   /** Busca un folio que ninguna reserva tenga, dentro de la transacción. */
