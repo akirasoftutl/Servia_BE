@@ -11,11 +11,16 @@ import {
   Res,
   Post,
   Query,
+  UploadedFile,
+  UseFilters,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiBody,
   ApiConflictResponse,
+  ApiConsumes,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
@@ -23,10 +28,13 @@ import {
   ApiOkResponse,
   ApiParam,
   ApiOperation,
+  ApiPayloadTooLargeResponse,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
   getSchemaPath,
 } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import {
   Publico,
@@ -43,6 +51,8 @@ import { ConfirmarHorarioQueryDto } from './dto/confirmar-horario-query.dto.js';
 import { CrearServicioDto } from './dto/crear-servicio.dto.js';
 import { DisponibilidadQueryDto } from './dto/disponibilidad-query.dto.js';
 import { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
+import { FotoDto } from './dto/fotos.dto.js';
+import { SubirFotoDto } from './dto/subir-foto.dto.js';
 import {
   DiaDisponibilidadDto,
   HoraDisponibilidadDto,
@@ -63,6 +73,8 @@ import { CrearBloqueoDto } from './dto/crear-bloqueo.dto.js';
 import { RespuestaBloqueoDto } from './dto/respuesta-bloqueo.dto.js';
 import { RespuestaConflictoBloqueoDto } from './dto/respuesta-conflicto-bloqueo.dto.js';
 import { RespuestaConflictoHorarioDto } from './dto/respuesta-conflicto-horario.dto.js';
+import { FiltroFotoDemasiadoGrande } from './filtros/foto-demasiado-grande.filter.js';
+import { MAX_FOTO_BYTES, type ArchivoSubido } from './fotos-imagen.util.js';
 import { NegociosService } from './negocios.service.js';
 
 @ApiTags('negocios')
@@ -123,6 +135,111 @@ export class NegociosController {
     @Body() dto: ActualizarPerfilDto,
   ): Promise<RespuestaPerfilDto> {
     return this.negociosService.actualizarPerfilMio(usuario, dto);
+  }
+
+  @Post('mio/fotos')
+  @SoloNegocio()
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(
+    FileInterceptor('archivo', {
+      limits: { fileSize: MAX_FOTO_BYTES, files: 1 },
+    }),
+  )
+  @UseFilters(FiltroFotoDemasiadoGrande)
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    description:
+      'Foto de portada o galería. El campo archivo es obligatorio y tipo debe ser portada o galeria.',
+    schema: {
+      type: 'object',
+      required: ['archivo', 'tipo'],
+      properties: {
+        archivo: {
+          type: 'string',
+          format: 'binary',
+          description: 'Imagen JPEG, PNG o WebP de hasta 5 MB.',
+        },
+        tipo: {
+          type: 'string',
+          enum: ['portada', 'galeria'],
+          description:
+            'portada reemplaza la portada anterior; galeria agrega una foto (máximo 5).',
+        },
+      },
+    },
+  })
+  @ApiOperation({
+    summary: 'Subir una foto del negocio propio',
+    description:
+      'Sube una portada o una foto de galería del negocio autenticado. Valida el contenido real (JPEG, PNG o WebP) y el tamaño máximo de 5 MB, guarda el archivo en Supabase Storage en negocios/{uid}/{fotoId}.{ext} y anota { id, url } en fotos del negocio. Una portada nueva reemplaza y borra la anterior. La galería admite hasta 5 fotos; la sexta responde 409. Solo la API escribe en Storage (RN-15 por analogía con servicios).',
+  })
+  @ApiCreatedResponse({
+    description: 'Foto subida exitosamente.',
+    type: FotoDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Falta el archivo, el tipo no es portada ni galeria o el archivo no es una imagen JPEG, PNG o WebP válida.',
+  })
+  @ApiPayloadTooLargeResponse({
+    description: '413: La foto supera el tamaño máximo de 5 MB.',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: La galería ya tiene 5 fotos. Elimina una antes de subir otra.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiServiceUnavailableResponse({
+    description: '503: Supabase Storage no está configurado en el servidor.',
+  })
+  async subirFoto(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: SubirFotoDto,
+    @UploadedFile() archivo?: ArchivoSubido,
+  ): Promise<FotoDto> {
+    return this.negociosService.subirFoto(usuario, dto, archivo);
+  }
+
+  @Delete('mio/fotos/:fotoId')
+  @SoloNegocio()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Eliminar una foto del negocio propio',
+    description:
+      'Elimina la foto indicada (portada o galería) del negocio autenticado y borra el archivo de Supabase Storage. Si el fotoId no existe en el propio negocio responde 404; nunca se puede borrar una foto de otro negocio.',
+  })
+  @ApiParam({
+    name: 'fotoId',
+    description: 'Identificador de la foto devuelto al subirla',
+    example: '9f4c2a1e-7b3d-4c8a-9e2f-1a2b3c4d5e6f',
+  })
+  @ApiNoContentResponse({
+    description: '204: Foto eliminada exitosamente.',
+  })
+  @ApiNotFoundResponse({
+    description: '404: La foto no existe en el negocio autenticado.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiServiceUnavailableResponse({
+    description: '503: Supabase Storage no está configurado en el servidor.',
+  })
+  async eliminarFoto(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('fotoId') fotoId: string,
+  ): Promise<void> {
+    return this.negociosService.eliminarFoto(usuario, fotoId);
   }
 
   @Get('mio/servicios/:id')

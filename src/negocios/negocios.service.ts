@@ -6,15 +6,21 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import { SupabaseService } from '../comun/supabase/supabase.service.js';
 import type { ActualizarHorarioDto } from './dto/actualizar-horario.dto.js';
 import type { ActualizarPerfilDto } from './dto/actualizar-perfil.dto.js';
 import type { ActualizarServicioDto } from './dto/actualizar-servicio.dto.js';
 import type { CambiarEstadoServicioDto } from './dto/cambiar-estado-servicio.dto.js';
 import type { CategoriaDto } from './dto/categoria.dto.js';
+import type { FotoDto, FotosNegocioDto } from './dto/fotos.dto.js';
+import type { SubirFotoDto } from './dto/subir-foto.dto.js';
 import type { RespuestaEstadoServicioDto } from './dto/respuesta-estado-servicio.dto.js';
 import type { CrearServicioDto } from './dto/crear-servicio.dto.js';
 import type { FiltroServiciosDto } from './dto/filtro-servicios.dto.js';
@@ -33,6 +39,13 @@ import type {
 } from './dto/respuesta-servicio-publico.dto.js';
 import type { ActualizarRecepcionReservasDto } from './dto/actualizar-recepcion-reservas.dto.js';
 import type { RespuestaRecepcionReservasDto } from './dto/respuesta-recepcion-reservas.dto.js';
+import {
+  extensionImagen,
+  mimeImagen,
+  validarFoto,
+  type ArchivoSubido,
+} from './fotos-imagen.util.js';
+import { MAX_FOTOS_GALERIA, normalizarFotos } from './fotos.util.js';
 import {
   calcularPeriodoBloqueoUtc,
   fechaAUtcDate,
@@ -171,7 +184,10 @@ export function recalcularMetadatosNegocio(params: {
 export class NegociosService {
   private readonly logger = new Logger(NegociosService.name);
 
-  constructor(private readonly firebase: FirebaseService) {}
+  constructor(
+    private readonly firebase: FirebaseService,
+    @Optional() private readonly supabase?: SupabaseService,
+  ) {}
 
   /**
    * Valida que el usuario autenticado sea de tipo 'negocio' (RN-06, RN-07).
@@ -311,7 +327,8 @@ export class NegociosService {
                 .filter(([, valor]) => valor !== undefined)
                 .map(([campo, valor]) => [campo, valor.trim()])
                 .filter(
-                  ([campo, valor]) => campo !== 'numeroInterior' || valor !== '',
+                  ([campo, valor]) =>
+                    campo !== 'numeroInterior' || valor !== '',
                 ),
             )
           : (datosActuales.direccion ?? null),
@@ -374,6 +391,157 @@ export class NegociosService {
       camposFaltantes,
       snapshot.data()?.creadoEn,
     );
+  }
+
+  /**
+   * Sube una foto de portada o galería del negocio propio
+   * (POST /negocios/mio/fotos). Valida el contenido real del archivo, la guarda
+   * en Supabase Storage y anota su id y URL estable en negocios/{uid}.fotos.
+   */
+  async subirFoto(
+    usuario: UsuarioAutenticado | undefined,
+    dto: SubirFotoDto,
+    archivo?: ArchivoSubido,
+  ): Promise<FotoDto> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+
+    if (dto?.tipo !== 'portada' && dto?.tipo !== 'galeria') {
+      throw new BadRequestException(
+        'El tipo de foto debe ser "portada" o "galeria".',
+      );
+    }
+
+    // Sin Supabase configurado, la ruta responde 503 antes de subir nada.
+    const storage = this.supabaseRequerido();
+    const { tipo, contenido } = validarFoto(archivo);
+    const fotoId = randomUUID();
+    const ruta = `negocios/${uid}/${fotoId}.${extensionImagen(tipo)}`;
+    const url = await storage.subir(ruta, contenido, mimeImagen(tipo));
+
+    let urlAnterior: string | null = null;
+    try {
+      urlAnterior = await this.actualizarFotosEnTransaccion(uid, (fotos) => {
+        if (dto.tipo === 'portada') {
+          const anterior = fotos.portada?.url ?? null;
+          fotos.portada = { id: fotoId, url };
+          return anterior;
+        }
+
+        if (fotos.galeria.length >= MAX_FOTOS_GALERIA) {
+          throw new ConflictException(
+            `La galería ya tiene ${MAX_FOTOS_GALERIA} fotos. Elimina una antes de subir otra.`,
+          );
+        }
+        fotos.galeria.push({ id: fotoId, url });
+        return null;
+      });
+    } catch (error) {
+      // Si Firestore falla después de subir, no dejamos basura en Storage.
+      await storage.borrar(ruta);
+      throw error;
+    }
+
+    if (urlAnterior) {
+      await storage.borrar(storage.rutaDesdeUrl(urlAnterior));
+    }
+
+    return { id: fotoId, url };
+  }
+
+  /**
+   * Elimina una foto de portada o galería del negocio propio
+   * (DELETE /negocios/mio/fotos/{fotoId}). Si el id no existe en el propio
+   * negocio responde 404. Después de actualizar Firestore borra el archivo.
+   */
+  async eliminarFoto(
+    usuario: UsuarioAutenticado | undefined,
+    fotoId: string,
+  ): Promise<void> {
+    const uid = this.validarEsCuentaNegocio(usuario);
+    const storage = this.supabaseRequerido();
+    const db = this.firebase.firestore();
+    const docRef = db.collection('negocios').doc(uid);
+    let urlEliminada: string | null = null;
+
+    await db.runTransaction(async (transaccion) => {
+      const snapshot = await transaccion.get(docRef);
+      if (!snapshot.exists) {
+        throw new NotFoundException('La foto no existe en este negocio.');
+      }
+
+      const datos = snapshot.data() ?? {};
+      this.validarNegocioActivo(datos);
+      const fotos = normalizarFotos(datos.fotos);
+
+      if (fotos.portada?.id === fotoId) {
+        urlEliminada = fotos.portada.url;
+        fotos.portada = null;
+      } else {
+        const indice = fotos.galeria.findIndex((foto) => foto.id === fotoId);
+        if (indice < 0) {
+          throw new NotFoundException('La foto no existe en este negocio.');
+        }
+        urlEliminada = fotos.galeria[indice].url;
+        fotos.galeria.splice(indice, 1);
+      }
+
+      transaccion.update(docRef, {
+        fotos,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      });
+    });
+
+    if (urlEliminada) {
+      await storage.borrar(storage.rutaDesdeUrl(urlEliminada));
+    }
+  }
+
+  /**
+   * Lee y actualiza `fotos` dentro de una transacción. Así dos subidas
+   * simultáneas no pueden dejar la galería con más de 5 fotos.
+   */
+  private async actualizarFotosEnTransaccion(
+    uid: string,
+    mutar: (fotos: FotosNegocioDto) => string | null,
+  ): Promise<string | null> {
+    const db = this.firebase.firestore();
+    const docRef = db.collection('negocios').doc(uid);
+    let urlAnterior: string | null = null;
+
+    await db.runTransaction(async (transaccion) => {
+      const snapshot = await transaccion.get(docRef);
+      const datos = snapshot.exists ? (snapshot.data() ?? {}) : {};
+      this.validarNegocioActivo(datos);
+
+      const fotos = normalizarFotos(datos.fotos);
+      urlAnterior = mutar(fotos);
+      const actualizacion = {
+        fotos,
+        actualizadoEn: FieldValue.serverTimestamp(),
+      };
+
+      if (snapshot.exists) {
+        transaccion.update(docRef, actualizacion);
+      } else {
+        transaccion.set(docRef, {
+          uidDueno: uid,
+          ...actualizacion,
+          creadoEn: FieldValue.serverTimestamp(),
+        });
+      }
+    });
+
+    return urlAnterior;
+  }
+
+  private supabaseRequerido(): SupabaseService {
+    if (!this.supabase) {
+      throw new ServiceUnavailableException(
+        'Supabase Storage no está configurado en el servidor.',
+      );
+    }
+    this.supabase.verificarConfigurado();
+    return this.supabase;
   }
 
   /**
@@ -1194,6 +1362,7 @@ export class NegociosService {
       correoContacto: datos.correoContacto || undefined,
       aceptaReservas,
       horario,
+      fotos: normalizarFotos(datos.fotos),
     };
   }
 
@@ -1586,6 +1755,7 @@ export class NegociosService {
       palabrasClave: Array.isArray(datos.palabrasClave)
         ? datos.palabrasClave
         : [],
+      fotos: normalizarFotos(datos.fotos),
       creadoEn: this.formatearFechaIso(creadoEnTimestamp ?? datos.creadoEn),
       actualizadoEn: this.formatearFechaIso(datos.actualizadoEn),
     };

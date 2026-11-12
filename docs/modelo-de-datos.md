@@ -190,6 +190,7 @@ El documento se crea al registrarse (MVP-02) con `nombre`, `telefono`, `perfilCo
 | `serviciosActivos` | number | Sí | Cantidad de servicios activos. |
 | `visible` | boolean | Sí | `activo && perfilCompleto && serviciosActivos > 0`. Solo los negocios visibles aparecen en la lista y la búsqueda (RN-11, MVP-13). La API lo recalcula cada vez que cambia alguno de esos campos. |
 | `palabrasClave` | array<string> | Sí | Palabras normalizadas para búsqueda. |
+| `fotos` | map | No | Fotos del negocio: `{ portada: { id, url } \| null, galeria: [{ id, url }] }`. Ver la sección de fotos. |
 | `creadoEn` | timestamp | Sí | Fecha de creación. |
 | `actualizadoEn` | timestamp | Sí | Última actualización. |
 
@@ -217,6 +218,13 @@ El documento se crea al registrarse (MVP-02) con `nombre`, `telefono`, `perfilCo
     "corte",
     "cabello"
   ],
+  "fotos": {
+    "portada": {
+      "id": "9f4c2a1e-7b3d-4c8a-9e2f-1a2b3c4d5e6f",
+      "url": "https://abcdefghijklmnop.supabase.co/storage/v1/object/public/fotos-negocios/negocios/firebase-user-uid/9f4c2a1e.jpg"
+    },
+    "galeria": []
+  },
   "creadoEn": "Timestamp",
   "actualizadoEn": "Timestamp"
 }
@@ -253,6 +261,37 @@ La búsqueda con `array-contains` no es un motor de búsqueda de texto completo.
 ### Acepta reservas
 
 El negocio se muestra como "Acepta reservas" y recibe solicitudes solo si `visible`, `tieneHorario` y `aceptaReservas` son `true` (RN-13, RN-14, RN-25, MVP-12, MVP-13).
+
+### Fotos del negocio
+
+El campo `fotos` guarda la portada y la galería que el panel sube para que los clientes vean el negocio antes de reservar.
+
+```json
+{
+  "portada": {
+    "id": "9f4c2a1e-7b3d-4c8a-9e2f-1a2b3c4d5e6f",
+    "url": "https://abcdefghijklmnop.supabase.co/storage/v1/object/public/fotos-negocios/negocios/firebase-user-uid/9f4c2a1e.jpg"
+  },
+  "galeria": [
+    {
+      "id": "3b8d6f20-1c4e-4a7b-8d9f-0e1f2a3b4c5d",
+      "url": "https://abcdefghijklmnop.supabase.co/storage/v1/object/public/fotos-negocios/negocios/firebase-user-uid/3b8d6f20.png"
+    }
+  ]
+}
+```
+
+Reglas:
+
+- `portada` es `null` cuando el negocio no tiene portada; `galeria` es `[]` cuando no tiene fotos. La API siempre devuelve ambas propiedades en `GET /negocios/mio` y `GET /negocios/{id}`.
+- La galería admite como máximo 5 fotos. La sexta subida responde **409** y no modifica el documento. El conteo se hace dentro de una transacción para que dos subidas simultáneas no dejen 6.
+- Una portada nueva reemplaza la anterior y la API borra el archivo anterior de Supabase Storage.
+- Los archivos viven en `negocios/{uid}/{fotoId}.{ext}`, donde `fotoId` es aleatorio y `ext` es `jpg`, `png` o `webp`.
+- La API valida el contenido real del archivo por sus primeros bytes (JPEG, PNG o WebP), no por la extensión ni por el `Content-Type`. El tamaño máximo es 5 MB.
+- Antes de guardar, la API quita los metadatos EXIF (incluidas las coordenadas GPS) de JPEG, PNG y WebP sin recomprimir la imagen.
+- La `url` es pública y estable (no es una URL firmada que caduca). Las aplicaciones solo guardan y muestran `id` y `url`; la ruta interna del bucket no se expone en las respuestas.
+- Si Firestore falla después de subir el archivo, la API borra el archivo para no dejar basura.
+- Solo la API escribe en el bucket. El bucket es público para lectura por URL y la API lo modifica con la service role key; las aplicaciones nunca suben ni borran archivos. Ver `docs/supabase.md`.
 
 ---
 
