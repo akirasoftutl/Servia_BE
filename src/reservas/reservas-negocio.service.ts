@@ -371,6 +371,11 @@ export class ReservasNegocioService {
     if (!motivo) {
       throw new BadRequestException('El motivo es obligatorio.');
     }
+    if (motivo.length < 20) {
+      throw new BadRequestException(
+        'El motivo debe tener al menos 20 caracteres.',
+      );
+    }
     if (motivo.length > 500) {
       throw new BadRequestException(
         'El motivo no puede exceder los 500 caracteres.',
@@ -450,6 +455,11 @@ export class ReservasNegocioService {
     const motivo = dto?.motivo?.trim();
     if (!motivo) {
       throw new BadRequestException('El motivo es obligatorio.');
+    }
+    if (motivo.length < 20) {
+      throw new BadRequestException(
+        'El motivo debe tener al menos 20 caracteres.',
+      );
     }
     if (motivo.length > 500) {
       throw new BadRequestException(

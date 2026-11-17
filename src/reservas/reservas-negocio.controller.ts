@@ -132,7 +132,7 @@ export class ReservasNegocioController {
   @ApiOperation({
     summary: 'Rechazar una solicitud de reserva del negocio (MVP-24)',
     description:
-      'Rechaza una solicitud de reserva en estado Pendiente indicando un motivo obligatorio (de 1 a 500 caracteres) (RN-56). Guarda estado=rechazada y libera el horario para la disponibilidad del negocio (RN-41). Responde 200 con el detalle actualizado de la reserva.',
+      'Rechaza una solicitud de reserva en estado Pendiente indicando un motivo obligatorio (de 20 a 500 caracteres) (RN-56). Guarda estado=rechazada y libera el horario para la disponibilidad del negocio (RN-41). Responde 200 con el detalle actualizado de la reserva.',
   })
   @ApiParam({
     name: 'id',
@@ -170,7 +170,7 @@ export class ReservasNegocioController {
   @ApiOperation({
     summary: 'Cancelar una reserva confirmada del negocio (MVP-26)',
     description:
-      'Cancela una reserva confirmada del negocio antes de la cita indicando un motivo obligatorio (de 1 a 500 caracteres) (D4, RN-50). Una solicitud pendiente debe rechazarse y una reserva que ya comenzó o no está confirmada responde 409. Responde 200 con los datos de la reserva cancelada.',
+      'Cancela una reserva confirmada del negocio antes de la cita indicando un motivo obligatorio (de 20 a 500 caracteres) (D4, RN-50). Una solicitud pendiente debe rechazarse y una reserva que ya comenzó o no está confirmada responde 409. Responde 200 con los datos de la reserva cancelada.',
   })
   @ApiParam({
     name: 'id',
