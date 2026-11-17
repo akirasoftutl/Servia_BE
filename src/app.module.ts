@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AuthModule } from './auth/auth.module.js';
 import { FirebaseAuthGuard } from './comun/auth/firebase-auth.guard.js';
 import { TipoCuentaGuard } from './comun/auth/tipo-cuenta.guard.js';
@@ -14,6 +15,7 @@ import { UsuariosModule } from './usuarios/usuarios.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, load: [configuracion] }),
+    ScheduleModule.forRoot(),
     ComunModule,
     SaludModule,
     AuthModule,

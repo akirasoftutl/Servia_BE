@@ -20,7 +20,6 @@ import type {
   ClienteReservaDto,
   ReservaNegocioDto,
   RespuestaReservasNegocioDto,
-  ServicioReservaDto,
 } from './dto/respuesta-reserva-negocio.dto.js';
 import type {
   ClienteDetalleReservaDto,
@@ -229,7 +228,7 @@ export class ReservasNegocioService {
     const filtroEfectivo =
       estadoBuscado === ROL_PENDIENTE || estadoBuscado === ROL_VENCIDA
         ? (documento: QueryDocumentSnapshot) =>
-            this.estadoEfectivo(documento.data(), ahora) === estadoBuscado
+            estadoEfectivo(documento.data(), ahora) === estadoBuscado
         : undefined;
 
     return this.leerPagina(consulta, filtro.limite, filtroEfectivo);
@@ -276,7 +275,7 @@ export class ReservasNegocioService {
         consultaPendientes,
         filtro.limite + 1,
         (documento) =>
-          this.estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE,
+          estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE,
       );
       documentos.push(...pendientes.documentos);
     }
@@ -299,7 +298,7 @@ export class ReservasNegocioService {
         consultaResto,
         faltan,
         (documento) =>
-          this.estadoEfectivo(documento.data(), ahora) !== ROL_PENDIENTE,
+          estadoEfectivo(documento.data(), ahora) !== ROL_PENDIENTE,
       );
       documentos.push(...resto.documentos);
     }
@@ -310,7 +309,7 @@ export class ReservasNegocioService {
       const posicion: CursorPorDefecto = {
         negocioId,
         fase:
-          this.estadoEfectivo(ultimo.data(), ahora) === ROL_PENDIENTE
+          estadoEfectivo(ultimo.data(), ahora) === ROL_PENDIENTE
             ? 'pendiente'
             : 'resto',
         inicio: fechaAUtc(ultimo.data().inicio)!.toISOString(),
@@ -360,7 +359,7 @@ export class ReservasNegocioService {
     return {
       negocioId,
       fase:
-        this.estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE
+        estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE
           ? 'pendiente'
           : 'resto',
       inicio: inicio.toISOString(),
@@ -568,12 +567,10 @@ export class ReservasNegocioService {
     clientes: Map<string, ClienteReservaDto>,
   ): ReservaNegocioDto {
     const datos = documento.data() ?? {};
-    const estadoAlmacenado =
-      typeof datos.estado === 'string' ? datos.estado : '';
     const venceEn = fechaAUtc(datos.venceEn);
-    const estado = this.estadoEfectivo(datos, ahora);
+    const estado = estadoEfectivo(datos, ahora);
 
-    const servicio = this.servicioDe(datos.servicio);
+    const servicio = servicioDe(datos.servicio);
     const clienteUid =
       typeof datos.clienteUid === 'string' ? datos.clienteUid : '';
 
@@ -586,20 +583,7 @@ export class ReservasNegocioService {
       servicio,
       cliente: clientes.get(clienteUid) ?? { nombre: '', telefono: null },
       venceEn: venceEn?.toISOString() ?? null,
-      segundosRestantes:
-        estado === ROL_PENDIENTE && venceEn
-          ? Math.max(0, Math.ceil((venceEn.getTime() - ahora.getTime()) / 1000))
-          : estado === ROL_VENCIDA && estadoAlmacenado === ROL_PENDIENTE
-            ? 0
-            : null,
+      segundosRestantes: calcularSegundosRestantes(datos, estado, ahora),
     };
-  }
-
-  private estadoEfectivo(datos: unknown, ahora: Date): EstadoReserva {
-    return estadoEfectivo(datos, ahora);
-  }
-
-  private servicioDe(valor: unknown): ServicioReservaDto {
-    return servicioDe(valor);
   }
 }

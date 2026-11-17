@@ -332,6 +332,29 @@ describe('ReservasNegocioService (MVP-22)', () => {
     });
   });
 
+  it('MVP-25: GET /reservas/negocio respalda a la tarea con una Pendiente vencida sin procesar', async () => {
+    const { servicio } = preparar([
+      reserva('sin-procesar', {
+        estado: 'pendiente',
+        inicio: new Date('2026-11-02T18:00:00.000Z'),
+        venceEn: new Date('2026-11-02T11:59:59.000Z'),
+      }),
+    ]);
+
+    const { items } = await servicio.listar(
+      usuario,
+      dto({ estado: 'pendiente' }),
+    );
+
+    // La tarea todavía no la tocó (el almacenamiento sigue en pendiente)…
+    expect(items).toHaveLength(0);
+    const todas = await servicio.listar(usuario, dto());
+    expect(todas.items[0]).toMatchObject({
+      id: 'sin-procesar',
+      estado: 'rechazada_vencimiento',
+    });
+  });
+
   it('filtra por estado confirmada', async () => {
     const { servicio } = preparar([
       reserva('confirmada'),
