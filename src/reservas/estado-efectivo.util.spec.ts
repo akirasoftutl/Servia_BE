@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   calcularSegundosRestantes,
   estadoEfectivo,
@@ -19,7 +19,7 @@ describe('estado-efectivo.util', () => {
       expect(estadoEfectivo(datos, ahora)).toBe(ROL_PENDIENTE);
     });
 
-    it('devuelve rechazada_vencimiento si venceEn ya pas├│ o es igual a ahora', () => {
+    it('devuelve rechazada_vencimiento si venceEn ya pasó o es igual a ahora', () => {
       const vencida = {
         estado: 'pendiente',
         venceEn: new Date('2026-11-02T11:59:59.000Z'),
@@ -50,13 +50,13 @@ describe('estado-efectivo.util', () => {
   });
 
   describe('calcularSegundosRestantes', () => {
-    it('calcula segundos restantes si est├í pendiente y venceEn en el futuro', () => {
-      const venceEn = new Date('2026-11-02T12:01:30.000Z'); // 90 segundos despu├®s
+    it('calcula segundos restantes si está pendiente y venceEn en el futuro', () => {
+      const venceEn = new Date('2026-11-02T12:01:30.000Z'); // 90 segundos después
       const datos = { estado: 'pendiente', venceEn };
       expect(calcularSegundosRestantes(datos, ROL_PENDIENTE, ahora)).toBe(90);
     });
 
-    it('devuelve 0 si la reserva era pendiente pero ya venci├│', () => {
+    it('devuelve 0 si la reserva era pendiente pero ya venció', () => {
       const datos = {
         estado: 'pendiente',
         venceEn: new Date('2026-11-02T11:00:00.000Z'),
@@ -82,19 +82,19 @@ describe('estado-efectivo.util', () => {
     it('extrae los datos de servicio completos', () => {
       const raw = {
         id: 'srv-1',
-        nombre: 'Corte cl├ísico',
+        nombre: 'Corte clásico',
         precio: 150,
         duracionMin: 45,
       };
       expect(servicioDe(raw)).toEqual({
         id: 'srv-1',
-        nombre: 'Corte cl├ísico',
+        nombre: 'Corte clásico',
         precio: 150,
         duracionMin: 45,
       });
     });
 
-    it('rellena campos por defecto si faltan o son inv├ílidos', () => {
+    it('rellena campos por defecto si faltan o son inválidos', () => {
       expect(servicioDe(null)).toEqual({
         id: '',
         nombre: '',

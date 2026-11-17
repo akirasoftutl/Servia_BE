@@ -73,4 +73,35 @@ describe('ReservasNegocioController (MVP-22)', () => {
     expect(await controlador.listarNegocio(usuario, filtro)).toBe(resultado);
     expect(listar).toHaveBeenCalledExactlyOnceWith(usuario, filtro);
   });
+  it('documenta el detalle en Swagger (MVP-23)', () => {
+    const metodo = Object.getOwnPropertyDescriptor(
+      ReservasNegocioController.prototype,
+      'obtenerDetalle',
+    )!.value as () => void;
+    const operacion = Reflect.getMetadata('swagger/apiOperation', metodo);
+    const respuestas = Reflect.getMetadata('swagger/apiResponse', metodo);
+    const parametros = Reflect.getMetadata('swagger/apiParameters', metodo);
+
+    expect(operacion.summary).toContain('MVP-23');
+    expect(operacion.description).toContain('RN-46');
+    expect(respuestas[200].description).toContain('Detalle de la reserva');
+    expect(respuestas[400].description).toContain('La reserva no es válida.');
+    expect(respuestas[401].description).toContain('token');
+    expect(respuestas[403].description).toContain('negocio');
+    expect(respuestas[404].description).toContain('Reserva no encontrada.');
+    expect(parametros).toBeDefined();
+  });
+
+  it('delega el id y el usuario autenticado al servicio para obtenerDetalle', async () => {
+    const detalleFalso = { id: 'res-1' } as any;
+    const obtenerDetalle = vi.fn().mockResolvedValue(detalleFalso);
+    const controlador = new ReservasNegocioController({
+      obtenerDetalle,
+    } as unknown as ReservasNegocioService);
+
+    expect(await controlador.obtenerDetalle(usuario, 'res-1')).toBe(
+      detalleFalso,
+    );
+    expect(obtenerDetalle).toHaveBeenCalledExactlyOnceWith(usuario, 'res-1');
+  });
 });
