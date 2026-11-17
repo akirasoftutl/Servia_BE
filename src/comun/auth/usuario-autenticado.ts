@@ -8,9 +8,4 @@ export interface UsuarioAutenticado {
   // Custom claim que se pone al registrar la cuenta (MVP-01 y MVP-02).
   // Puede faltar en cuentas creadas a mano en la consola de Firebase.
   tipo?: TipoCuenta;
-  
-  // --- AGREGA ESTAS DOS LÍNEAS ---
-  nombre?: string;
-  negocioId?: string;
-  // -------------------------------
 }

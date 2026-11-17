@@ -1,13 +1,20 @@
 import { direccion } from '../negocios/direccion.fixture.js';
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
+import type { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import {
+  DIAS_HORARIO,
+  type HorarioSemanal,
+} from '../negocios/horario-tiempo.util.js';
 import type { ListarReservasNegocioDto } from './dto/listar-reservas-negocio.dto.js';
+import type { RechazarReservaDto } from './dto/rechazar-reserva.dto.js';
 import { ReservasNegocioService } from './reservas-negocio.service.js';
 
 type Dato = Record<string, unknown>;
@@ -329,6 +336,29 @@ describe('ReservasNegocioService (MVP-22)', () => {
       estado: 'rechazada_vencimiento',
       venceEn: '2026-11-02T11:59:59.000Z',
       segundosRestantes: 0,
+    });
+  });
+
+  it('MVP-25: GET /reservas/negocio respalda a la tarea con una Pendiente vencida sin procesar', async () => {
+    const { servicio } = preparar([
+      reserva('sin-procesar', {
+        estado: 'pendiente',
+        inicio: new Date('2026-11-02T18:00:00.000Z'),
+        venceEn: new Date('2026-11-02T11:59:59.000Z'),
+      }),
+    ]);
+
+    const { items } = await servicio.listar(
+      usuario,
+      dto({ estado: 'pendiente' }),
+    );
+
+    // La tarea todavía no la tocó (el almacenamiento sigue en pendiente)…
+    expect(items).toHaveLength(0);
+    const todas = await servicio.listar(usuario, dto());
+    expect(todas.items[0]).toMatchObject({
+      id: 'sin-procesar',
+      estado: 'rechazada_vencimiento',
     });
   });
 
@@ -889,5 +919,472 @@ describe('obtenerDetalle (MVP-23)', () => {
 
     expect(respuesta.items).toHaveLength(2);
     expect(respuesta.items.map((r) => r.id)).toEqual(['r1', 'r2']);
+  });
+});
+
+interface OpcionesTransaccion {
+  reservas: Record<string, Dato>;
+  negocio?: Dato;
+  horario?: Dato;
+  usuarios?: Record<string, Dato>;
+  errorTransaccion?: unknown;
+}
+
+/** Datos completos de una reserva para las pruebas transaccionales de MVP-24. */
+function datosReserva(overrides: Dato = {}): Dato {
+  return {
+    negocioId: 'n1',
+    folio: 'SRV-RES',
+    estado: 'confirmada',
+    inicio: new Date('2026-11-02T15:00:00.000Z'),
+    fin: new Date('2026-11-02T16:00:00.000Z'),
+    servicio: {
+      id: 'srv-1',
+      nombre: 'Corte de cabello',
+      precio: 150,
+      duracionMin: 60,
+    },
+    clienteUid: 'c1',
+    ...overrides,
+  };
+}
+
+function horarioCompleto(abre = '09:00', cierra = '18:00'): HorarioSemanal {
+  return Object.fromEntries(
+    DIAS_HORARIO.map((dia) => [dia, { abre, cierra }]),
+  ) as HorarioSemanal;
+}
+
+/**
+ * Firestore falso con transacciones para MVP-24. La comprobación de
+ * disponibilidad se inyecta como mock porque su lógica tiene sus propias
+ * pruebas en disponibilidad.service.spec.ts.
+ */
+function prepararTransaccion(opciones: OpcionesTransaccion) {
+  const reservas = new Map(
+    Object.entries(opciones.reservas).map(([id, datos]) => [id, { ...datos }]),
+  );
+  const usuarios = new Map(
+    Object.entries(opciones.usuarios ?? {}).map(([id, datos]) => [
+      id,
+      { ...datos },
+    ]),
+  );
+  const negocio = opciones.negocio ? { ...opciones.negocio } : undefined;
+  const actualizaciones: Array<{ ruta: string; datos: Dato }> = [];
+
+  const resolver = (ruta: string): Dato | undefined => {
+    const partes = ruta.split('/');
+    if (partes.length === 2 && partes[0] === 'reservas') {
+      return reservas.get(partes[1]);
+    }
+    if (partes.length === 2 && partes[0] === 'usuarios') {
+      return usuarios.get(partes[1]);
+    }
+    if (partes.length === 2 && partes[0] === 'negocios') {
+      return negocio;
+    }
+    if (
+      partes.length === 4 &&
+      partes[0] === 'negocios' &&
+      partes[2] === 'horario' &&
+      partes[3] === 'semana'
+    ) {
+      return opciones.horario;
+    }
+    return undefined;
+  };
+
+  const aplicar = (ruta: string, datos: Dato) => {
+    actualizaciones.push({ ruta, datos });
+    const destino = resolver(ruta);
+    if (destino) {
+      Object.assign(destino, datos);
+    }
+  };
+
+  const crearRef = (ruta: string) => ({
+    ruta,
+    async get() {
+      const datos = resolver(ruta);
+      return {
+        id: ruta.split('/').pop() ?? '',
+        exists: datos !== undefined,
+        data: () => datos,
+      };
+    },
+    async update(datos: Dato) {
+      aplicar(ruta, datos);
+    },
+    collection(nombre: string) {
+      return crearColeccion(`${ruta}/${nombre}`);
+    },
+  });
+
+  const crearColeccion = (prefijo: string) => ({
+    doc(id: string) {
+      return crearRef(`${prefijo}/${id}`);
+    },
+  });
+
+  const tx = {
+    get: vi.fn(async (ref: ReturnType<typeof crearRef>) => ref.get()),
+    update: vi.fn((ref: ReturnType<typeof crearRef>, datos: Dato) => {
+      aplicar(ref.ruta, datos);
+    }),
+  };
+
+  const db = {
+    collection: vi.fn((nombre: string) => crearColeccion(nombre)),
+    runTransaction: vi.fn(
+      async (callback: (transaccion: typeof tx) => Promise<void>) => {
+        if (opciones.errorTransaccion !== undefined) {
+          throw opciones.errorTransaccion;
+        }
+        await callback(tx);
+      },
+    ),
+  };
+
+  const comprobarDisponibilidad = vi.fn().mockResolvedValue(undefined);
+  const disponibilidad = {
+    comprobarHorarioDisponibleParaAceptar: comprobarDisponibilidad,
+  } as unknown as DisponibilidadService;
+
+  const servicio = new ReservasNegocioService(
+    { firestore: () => db } as unknown as FirebaseService,
+    disponibilidad,
+  );
+
+  return { servicio, comprobarDisponibilidad, actualizaciones, tx, db };
+}
+
+describe('ReservasNegocioService (MVP-24)', () => {
+  const HORARIO = horarioCompleto();
+  const PENDIENTE: Dato = {
+    estado: 'pendiente',
+    inicio: new Date('2026-11-02T16:00:00.000Z'), // lunes 10:00 local
+    fin: new Date('2026-11-02T17:00:00.000Z'), // lunes 11:00 local
+    venceEn: new Date('2026-11-02T13:00:00.000Z'),
+  };
+
+  function prepararAceptar(
+    datos: Dato = {},
+    opciones: Partial<OpcionesTransaccion> = {},
+  ) {
+    return prepararTransaccion({
+      reservas: { 'res-1': datosReserva(datos) },
+      negocio: { zonaHoraria: 'America/Mexico_City' },
+      horario: HORARIO,
+      usuarios: {
+        c1: {
+          nombre: 'Juan Pérez',
+          telefono: '4771234567',
+          correo: 'juan@example.com',
+        },
+      },
+      ...opciones,
+    });
+  }
+
+  it('401 sin usuario autenticado al aceptar o rechazar', async () => {
+    const { servicio, actualizaciones } = prepararAceptar(PENDIENTE);
+
+    await expect(servicio.aceptar(undefined, 'res-1')).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    await expect(
+      servicio.rechazar(undefined, 'res-1', { motivo: 'Sin personal' }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('400 con id inválido y no cambia nada', async () => {
+    const { servicio, actualizaciones } = prepararAceptar(PENDIENTE);
+
+    await expect(servicio.aceptar(usuario, 'res/1')).rejects.toMatchObject({
+      message: 'La reserva no es válida.',
+      status: 400,
+    });
+    await expect(
+      servicio.rechazar(usuario, '   ', { motivo: 'Sin personal' }),
+    ).rejects.toMatchObject({
+      message: 'La reserva no es válida.',
+      status: 400,
+    });
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('404 si la reserva no existe al aceptar o rechazar', async () => {
+    const { servicio, actualizaciones } = prepararTransaccion({
+      reservas: {},
+      negocio: { zonaHoraria: 'America/Mexico_City' },
+      horario: HORARIO,
+    });
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
+      message: 'Reserva no encontrada.',
+      status: 404,
+    });
+    await expect(
+      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+    ).rejects.toMatchObject({
+      message: 'Reserva no encontrada.',
+      status: 404,
+    });
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('control negativo: 404 y no cambia nada si la reserva es de otro negocio', async () => {
+    const { servicio, actualizaciones, comprobarDisponibilidad } =
+      prepararAceptar({
+        ...PENDIENTE,
+        negocioId: 'n2',
+      });
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
+      message: 'Reserva no encontrada.',
+      status: 404,
+    });
+
+    expect(actualizaciones).toHaveLength(0);
+    expect(comprobarDisponibilidad).not.toHaveBeenCalled();
+  });
+
+  it('404 al rechazar una reserva de otro negocio sin cambios', async () => {
+    const { servicio, actualizaciones } = prepararAceptar({
+      ...PENDIENTE,
+      negocioId: 'n2',
+    });
+
+    await expect(
+      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+    ).rejects.toMatchObject({
+      message: 'Reserva no encontrada.',
+      status: 404,
+    });
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('control negativo: 409 si la solicitud ya venció y no la acepta', async () => {
+    const { servicio, actualizaciones, comprobarDisponibilidad } =
+      prepararAceptar({
+        ...PENDIENTE,
+        venceEn: new Date('2026-11-02T11:59:59.000Z'),
+      });
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
+      message: 'La solicitud ya venció y no se puede aceptar ni rechazar.',
+      status: 409,
+    });
+
+    expect(actualizaciones).toHaveLength(0);
+    expect(comprobarDisponibilidad).not.toHaveBeenCalled();
+  });
+
+  it('409 al rechazar una solicitud vencida sin cambios', async () => {
+    const { servicio, actualizaciones } = prepararAceptar({
+      ...PENDIENTE,
+      venceEn: new Date('2026-11-02T11:59:59.000Z'),
+    });
+
+    await expect(
+      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+    ).rejects.toMatchObject({
+      message: 'La solicitud ya venció y no se puede aceptar ni rechazar.',
+      status: 409,
+    });
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('control negativo: 409 si ya está rechazada por vencimiento', async () => {
+    const { servicio, actualizaciones } = prepararAceptar({
+      ...PENDIENTE,
+      estado: 'rechazada_vencimiento',
+    });
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
+      message: 'La solicitud ya venció y no se puede aceptar ni rechazar.',
+      status: 409,
+    });
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('409 sin cambios si la reserva no está pendiente', async () => {
+    const { servicio, actualizaciones } = prepararAceptar({
+      ...PENDIENTE,
+      estado: 'confirmada',
+    });
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
+      message: 'Solo se pueden aceptar o rechazar solicitudes pendientes.',
+      status: 409,
+    });
+    await expect(
+      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+    ).rejects.toMatchObject({
+      message: 'Solo se pueden aceptar o rechazar solicitudes pendientes.',
+      status: 409,
+    });
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('control negativo: 409 si la reserva quedó fuera del horario y no la confirma', async () => {
+    const { servicio, actualizaciones, comprobarDisponibilidad } =
+      prepararAceptar({
+        ...PENDIENTE,
+        inicio: new Date('2026-11-02T14:00:00.000Z'), // 08:00 local
+        fin: new Date('2026-11-02T15:00:00.000Z'), // 09:00 local
+      });
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
+      message:
+        'La reserva ya no está dentro de tu horario de atención. No se puede confirmar.',
+      status: 409,
+    });
+
+    expect(actualizaciones).toHaveLength(0);
+    expect(comprobarDisponibilidad).not.toHaveBeenCalled();
+  });
+
+  it('409 y no confirma si el horario ya no está disponible', async () => {
+    const { servicio, comprobarDisponibilidad, actualizaciones } =
+      prepararAceptar(PENDIENTE);
+    comprobarDisponibilidad.mockRejectedValueOnce(
+      new ConflictException(
+        'El horario de esta reserva ya no está disponible. No se puede confirmar.',
+      ),
+    );
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
+      message:
+        'El horario de esta reserva ya no está disponible. No se puede confirmar.',
+      status: 409,
+    });
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('acepta una Pendiente: guarda confirmada, toca el negocio y devuelve el detalle', async () => {
+    const { servicio, comprobarDisponibilidad, actualizaciones } =
+      prepararAceptar(PENDIENTE);
+
+    const detalle = await servicio.aceptar(usuario, 'res-1');
+
+    expect(detalle).toMatchObject({
+      id: 'res-1',
+      estado: 'confirmada',
+      motivo: null,
+    });
+    expect(
+      actualizaciones.find((cambio) => cambio.ruta === 'reservas/res-1')?.datos,
+    ).toMatchObject({
+      estado: 'confirmada',
+      actualizadaEn: new Date('2026-11-02T12:00:00.000Z'),
+    });
+    expect(
+      actualizaciones.find((cambio) => cambio.ruta === 'negocios/n1')?.datos,
+    ).toHaveProperty('actualizadoEn');
+    expect(comprobarDisponibilidad).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'n1',
+      'res-1',
+      new Date('2026-11-02T16:00:00.000Z'),
+      new Date('2026-11-02T17:00:00.000Z'),
+      'America/Mexico_City',
+      new Date('2026-11-02T12:00:00.000Z'),
+    );
+  });
+
+  it('no aplica pausa de reservas, rejilla de 30 min ni ventana de 30 días', async () => {
+    const { servicio } = prepararAceptar(
+      {
+        ...PENDIENTE,
+        inicio: new Date('2026-12-15T16:10:00.000Z'), // fuera de la rejilla
+        fin: new Date('2026-12-15T17:10:00.000Z'),
+        venceEn: new Date('2026-12-15T13:00:00.000Z'), // fuera de la ventana de 30 días
+      },
+      {
+        negocio: {
+          zonaHoraria: 'America/Mexico_City',
+          aceptaReservas: false,
+        },
+      },
+    );
+
+    await expect(servicio.aceptar(usuario, 'res-1')).resolves.toMatchObject({
+      estado: 'confirmada',
+    });
+  });
+
+  it('409 si Firestore agota los reintentos de la transacción al aceptar', async () => {
+    const { servicio } = prepararAceptar(PENDIENTE, {
+      errorTransaccion: { code: 10 },
+    });
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
+      message: 'El horario elegido ya no está disponible. Elige otro horario.',
+      status: 409,
+    });
+  });
+
+  it('rechaza una Pendiente con motivo recortado y libera el horario', async () => {
+    const { servicio, comprobarDisponibilidad, actualizaciones } =
+      prepararAceptar(PENDIENTE);
+
+    const detalle = await servicio.rechazar(usuario, 'res-1', {
+      motivo: '   No hay personal ese día   ',
+    });
+
+    expect(detalle).toMatchObject({
+      id: 'res-1',
+      estado: 'rechazada',
+      motivo: 'No hay personal ese día',
+    });
+    expect(
+      actualizaciones.find((cambio) => cambio.ruta === 'reservas/res-1')?.datos,
+    ).toMatchObject({
+      estado: 'rechazada',
+      motivo: 'No hay personal ese día',
+      actualizadaEn: new Date('2026-11-02T12:00:00.000Z'),
+    });
+    expect(comprobarDisponibilidad).not.toHaveBeenCalled();
+  });
+
+  it('400 si el motivo falta, está vacío o excede 500 caracteres', async () => {
+    const { servicio, actualizaciones } = prepararAceptar(PENDIENTE);
+
+    await expect(
+      servicio.rechazar(usuario, 'res-1', {} as RechazarReservaDto),
+    ).rejects.toMatchObject({
+      message: 'El motivo es obligatorio.',
+      status: 400,
+    });
+    await expect(
+      servicio.rechazar(usuario, 'res-1', { motivo: '   ' }),
+    ).rejects.toMatchObject({
+      message: 'El motivo es obligatorio.',
+      status: 400,
+    });
+    await expect(
+      servicio.rechazar(usuario, 'res-1', { motivo: 'a'.repeat(501) }),
+    ).rejects.toMatchObject({
+      message: 'El motivo no puede exceder los 500 caracteres.',
+      status: 400,
+    });
+    expect(actualizaciones).toHaveLength(0);
+  });
+
+  it('409 si Firestore agota los reintentos de la transacción al rechazar', async () => {
+    const { servicio } = prepararAceptar(PENDIENTE, {
+      errorTransaccion: { code: 10 },
+    });
+
+    await expect(
+      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+    ).rejects.toMatchObject({
+      message: 'El horario elegido ya no está disponible. Elige otro horario.',
+      status: 409,
+    });
   });
 });
