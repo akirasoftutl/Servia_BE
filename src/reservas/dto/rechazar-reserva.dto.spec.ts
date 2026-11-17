@@ -18,11 +18,11 @@ describe('RechazarReservaDto', () => {
 
   it('recorta espacios en blanco del motivo', async () => {
     const instancia = plainToInstance(RechazarReservaDto, {
-      motivo: '   Motivo con espacios   ',
+      motivo: '   Motivo con espacios suficientes   ',
     });
     const errores = await validate(instancia);
     expect(errores).toHaveLength(0);
-    expect(instancia.motivo).toBe('Motivo con espacios');
+    expect(instancia.motivo).toBe('Motivo con espacios suficientes');
   });
 
   it('rechaza si falta el motivo', async () => {
@@ -52,6 +52,21 @@ describe('RechazarReservaDto', () => {
     expect(Object.values(errores[0].constraints ?? {})).toContain(
       'El motivo es obligatorio.',
     );
+  });
+
+  it('rechaza si el motivo tiene menos de 20 caracteres', async () => {
+    const errores = await validarDto({ motivo: 'Motivo corto' });
+    expect(errores).toHaveLength(1);
+    expect(errores[0].property).toBe('motivo');
+    expect(errores[0].constraints).toHaveProperty(
+      'minLength',
+      'El motivo debe tener al menos 20 caracteres.',
+    );
+  });
+
+  it('acepta un motivo con exactamente 20 caracteres', async () => {
+    const errores = await validarDto({ motivo: 'a'.repeat(20) });
+    expect(errores).toHaveLength(0);
   });
 
   it('rechaza si el motivo excede los 500 caracteres', async () => {

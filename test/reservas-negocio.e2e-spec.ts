@@ -114,7 +114,7 @@ describe('Permisos de reservas del negocio por HTTP', () => {
   it('responde 401 sin token al rechazar una reserva', async () => {
     await request(app.getHttpServer())
       .patch('/reservas/negocio/res_1/rechazar')
-      .send({ motivo: 'No disponible' })
+      .send({ motivo: 'Motivo de rechazo suficientemente largo.' })
       .expect(401);
     expect(rechazar).not.toHaveBeenCalled();
   });
@@ -123,7 +123,7 @@ describe('Permisos de reservas del negocio por HTTP', () => {
     await request(app.getHttpServer())
       .patch('/reservas/negocio/res_1/rechazar')
       .set('Authorization', 'Bearer cliente')
-      .send({ motivo: 'No disponible' })
+      .send({ motivo: 'Motivo de rechazo suficientemente largo.' })
       .expect(403);
     expect(rechazar).not.toHaveBeenCalled();
   });
@@ -132,12 +132,12 @@ describe('Permisos de reservas del negocio por HTTP', () => {
     await request(app.getHttpServer())
       .patch('/reservas/negocio/res_1/rechazar')
       .set('Authorization', 'Bearer negocio')
-      .send({ motivo: 'No hay personal' })
+      .send({ motivo: 'No hay personal disponible para ese día.' })
       .expect(200);
     expect(rechazar).toHaveBeenCalledWith(
       expect.objectContaining({ uid: 'n1', tipo: 'negocio' }),
       'res_1',
-      expect.objectContaining({ motivo: 'No hay personal' }),
+      expect.objectContaining({ motivo: 'No hay personal disponible para ese día.' }),
     );
   });
 });

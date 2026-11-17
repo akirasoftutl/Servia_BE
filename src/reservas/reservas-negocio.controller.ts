@@ -13,6 +13,7 @@ import {
 } from '@nestjs/swagger';
 import { SoloNegocio, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
+import { CancelarReservaNegocioDto } from './dto/cancelar-reserva-negocio.dto.js';
 import { ListarReservasNegocioDto } from './dto/listar-reservas-negocio.dto.js';
 import { RespuestaReservasNegocioDto } from './dto/respuesta-reserva-negocio.dto.js';
 import { RespuestaDetalleReservaNegocioDto } from './dto/respuesta-detalle-reserva-negocio.dto.js';
@@ -131,7 +132,7 @@ export class ReservasNegocioController {
   @ApiOperation({
     summary: 'Rechazar una solicitud de reserva del negocio (MVP-24)',
     description:
-      'Rechaza una solicitud de reserva en estado Pendiente indicando un motivo obligatorio (de 1 a 500 caracteres) (RN-56). Guarda estado=rechazada y libera el horario para la disponibilidad del negocio (RN-41). Responde 200 con el detalle actualizado de la reserva.',
+      'Rechaza una solicitud de reserva en estado Pendiente indicando un motivo obligatorio (de 20 a 500 caracteres) (RN-56). Guarda estado=rechazada y libera el horario para la disponibilidad del negocio (RN-41). Responde 200 con el detalle actualizado de la reserva.',
   })
   @ApiParam({
     name: 'id',
@@ -163,5 +164,42 @@ export class ReservasNegocioController {
     @Body() dto: RechazarReservaDto,
   ): Promise<RespuestaDetalleReservaNegocioDto> {
     return this.reservasNegocioService.rechazar(usuario, id, dto);
+  }
+
+  @Patch('negocio/:id/cancelar')
+  @ApiOperation({
+    summary: 'Cancelar una reserva confirmada del negocio (MVP-26)',
+    description:
+      'Cancela una reserva confirmada del negocio antes de la cita indicando un motivo obligatorio (de 20 a 500 caracteres) (D4, RN-50). Una solicitud pendiente debe rechazarse y una reserva que ya comenzó o no está confirmada responde 409. Responde 200 con los datos de la reserva cancelada.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador único de la reserva en Firestore',
+    example: 'res_123abc',
+  })
+  @ApiOkResponse({
+    description: 'Reserva cancelada exitosamente.',
+  })
+  @ApiBadRequestResponse({
+    description: '400: La reserva no es válida o el motivo es inválido.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  @ApiNotFoundResponse({
+    description: '404: Reserva no encontrada.',
+  })
+  @ApiConflictResponse({
+    description: '409: La reserva no está confirmada o la cita ya comenzó.',
+  })
+  async cancelar(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+    @Body() dto: CancelarReservaNegocioDto,
+  ) {
+    return this.reservasNegocioService.cancelar(usuario, id, dto);
   }
 }

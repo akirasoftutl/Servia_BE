@@ -1094,7 +1094,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
       UnauthorizedException,
     );
     await expect(
-      servicio.rechazar(undefined, 'res-1', { motivo: 'Sin personal' }),
+      servicio.rechazar(undefined, 'res-1', { motivo: 'No hay personal disponible.' }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(actualizaciones).toHaveLength(0);
   });
@@ -1107,7 +1107,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
       status: 400,
     });
     await expect(
-      servicio.rechazar(usuario, '   ', { motivo: 'Sin personal' }),
+      servicio.rechazar(usuario, '   ', { motivo: 'No hay personal disponible.' }),
     ).rejects.toMatchObject({
       message: 'La reserva no es válida.',
       status: 400,
@@ -1127,7 +1127,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
       status: 404,
     });
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
     ).rejects.toMatchObject({
       message: 'Reserva no encontrada.',
       status: 404,
@@ -1158,7 +1158,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
     });
 
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
     ).rejects.toMatchObject({
       message: 'Reserva no encontrada.',
       status: 404,
@@ -1189,7 +1189,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
     });
 
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
     ).rejects.toMatchObject({
       message: 'La solicitud ya venció y no se puede aceptar ni rechazar.',
       status: 409,
@@ -1221,7 +1221,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
       status: 409,
     });
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
     ).rejects.toMatchObject({
       message: 'Solo se pueden aceptar o rechazar solicitudes pendientes.',
       status: 409,
@@ -1351,7 +1351,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
     expect(comprobarDisponibilidad).not.toHaveBeenCalled();
   });
 
-  it('400 si el motivo falta, está vacío o excede 500 caracteres', async () => {
+  it('400 si el motivo falta, está vacío, tiene menos de 20 caracteres o excede 500', async () => {
     const { servicio, actualizaciones } = prepararAceptar(PENDIENTE);
 
     await expect(
@@ -1364,6 +1364,12 @@ describe('ReservasNegocioService (MVP-24)', () => {
       servicio.rechazar(usuario, 'res-1', { motivo: '   ' }),
     ).rejects.toMatchObject({
       message: 'El motivo es obligatorio.',
+      status: 400,
+    });
+    await expect(
+      servicio.rechazar(usuario, 'res-1', { motivo: 'Motivo corto' }),
+    ).rejects.toMatchObject({
+      message: 'El motivo debe tener al menos 20 caracteres.',
       status: 400,
     });
     await expect(
@@ -1381,7 +1387,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
     });
 
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'Sin personal' }),
+      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
     ).rejects.toMatchObject({
       message: 'El horario elegido ya no está disponible. Elige otro horario.',
       status: 409,

@@ -13,6 +13,7 @@ import type {
 } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import type { CancelarReservaNegocioDto } from './dto/cancelar-reserva-negocio.dto.js';
 import {
   type EstadoReserva,
   type ListarReservasNegocioDto,
@@ -370,6 +371,11 @@ export class ReservasNegocioService {
     if (!motivo) {
       throw new BadRequestException('El motivo es obligatorio.');
     }
+    if (motivo.length < 20) {
+      throw new BadRequestException(
+        'El motivo debe tener al menos 20 caracteres.',
+      );
+    }
     if (motivo.length > 500) {
       throw new BadRequestException(
         'El motivo no puede exceder los 500 caracteres.',
@@ -421,6 +427,95 @@ export class ReservasNegocioService {
     }
 
     return this.obtenerDetalle(usuario, id);
+  }
+
+  /**
+   * Cancela una reserva confirmada del negocio autenticado (MVP-26).
+   *
+   * - Solo permite cancelar reservas en estado 'confirmada' (RN-50).
+   * - Una solicitud 'pendiente' debe rechazarse en lugar de cancelarse.
+   * - Si la cita ya comenzó, responde 409.
+   * - Solo permite cancelar reservas del propio negocio (RN-46).
+   * - Motivo obligatorio de 1 a 500 caracteres (D4).
+   */
+  async cancelar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+    dto: CancelarReservaNegocioDto,
+  ) {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const motivo = dto?.motivo?.trim();
+    if (!motivo) {
+      throw new BadRequestException('El motivo es obligatorio.');
+    }
+    if (motivo.length < 20) {
+      throw new BadRequestException(
+        'El motivo debe tener al menos 20 caracteres.',
+      );
+    }
+    if (motivo.length > 500) {
+      throw new BadRequestException(
+        'El motivo no puede exceder los 500 caracteres.',
+      );
+    }
+
+    const db = this.firebase.firestore();
+    const reservaRef = db.collection('reservas').doc(id);
+
+    return db.runTransaction(async (transaction) => {
+      const documento = await transaction.get(reservaRef);
+      const datos = documento.data() ?? {};
+
+      if (!documento.exists || datos.negocioId !== negocioId) {
+        throw new NotFoundException('Reserva no encontrada.');
+      }
+
+      const ahora = new Date();
+      const estado = estadoEfectivo(datos, ahora);
+
+      if (estado === ROL_PENDIENTE) {
+        throw new ConflictException(
+          'Las solicitudes pendientes no se cancelan: recházala.',
+        );
+      }
+      if (estado !== 'confirmada') {
+        throw new ConflictException(
+          `Esta reserva ya no se puede cancelar porque está ${estado}.`,
+        );
+      }
+
+      const inicio = fechaAUtc(datos.inicio);
+      if (!inicio || inicio.getTime() <= ahora.getTime()) {
+        throw new ConflictException(
+          'La cita ya comenzó; esta reserva ya no se puede cancelar.',
+        );
+      }
+
+      transaction.update(reservaRef, {
+        estado: 'cancelada',
+        motivo,
+        canceladaPor: 'negocio',
+        canceladaEn: ahora,
+        actualizadaEn: ahora,
+      });
+
+      return {
+        id,
+        folio: typeof datos.folio === 'string' ? datos.folio : '',
+        estado: 'cancelada',
+        motivo,
+        canceladaPor: 'negocio',
+        canceladaEn: ahora.toISOString(),
+      };
+    });
   }
 
   private async leerSimple(
