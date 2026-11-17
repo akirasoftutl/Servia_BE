@@ -9,8 +9,12 @@ describe('Permisos de reservas del negocio por HTTP', () => {
   let app: INestApplication;
   const listar = vi.fn().mockResolvedValue({ items: [], siguiente: null });
   const obtenerDetalle = vi.fn().mockResolvedValue({ id: 'res_1' });
-  const aceptar = vi.fn().mockResolvedValue({ id: 'res_1', estado: 'confirmada' });
-  const rechazar = vi.fn().mockResolvedValue({ id: 'res_1', estado: 'rechazada' });
+  const aceptar = vi
+    .fn()
+    .mockResolvedValue({ id: 'res_1', estado: 'confirmada' });
+  const rechazar = vi
+    .fn()
+    .mockResolvedValue({ id: 'res_1', estado: 'rechazada' });
   beforeAll(async () => {
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(FirebaseService)

@@ -155,8 +155,7 @@ export class ReservasNegocioController {
     description: '404: Reserva no encontrada.',
   })
   @ApiConflictResponse({
-    description:
-      '409: La solicitud ya venció o no está en estado pendiente.',
+    description: '409: La solicitud ya venció o no está en estado pendiente.',
   })
   async rechazar(
     @UsuarioActual() usuario: UsuarioAutenticado | undefined,

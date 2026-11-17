@@ -339,6 +339,29 @@ describe('ReservasNegocioService (MVP-22)', () => {
     });
   });
 
+  it('MVP-25: GET /reservas/negocio respalda a la tarea con una Pendiente vencida sin procesar', async () => {
+    const { servicio } = preparar([
+      reserva('sin-procesar', {
+        estado: 'pendiente',
+        inicio: new Date('2026-11-02T18:00:00.000Z'),
+        venceEn: new Date('2026-11-02T11:59:59.000Z'),
+      }),
+    ]);
+
+    const { items } = await servicio.listar(
+      usuario,
+      dto({ estado: 'pendiente' }),
+    );
+
+    // La tarea todavía no la tocó (el almacenamiento sigue en pendiente)…
+    expect(items).toHaveLength(0);
+    const todas = await servicio.listar(usuario, dto());
+    expect(todas.items[0]).toMatchObject({
+      id: 'sin-procesar',
+      estado: 'rechazada_vencimiento',
+    });
+  });
+
   it('filtra por estado confirmada', async () => {
     const { servicio } = preparar([
       reserva('confirmada'),
@@ -1113,10 +1136,11 @@ describe('ReservasNegocioService (MVP-24)', () => {
   });
 
   it('control negativo: 404 y no cambia nada si la reserva es de otro negocio', async () => {
-    const { servicio, actualizaciones, comprobarDisponibilidad } = prepararAceptar({
-      ...PENDIENTE,
-      negocioId: 'n2',
-    });
+    const { servicio, actualizaciones, comprobarDisponibilidad } =
+      prepararAceptar({
+        ...PENDIENTE,
+        negocioId: 'n2',
+      });
 
     await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
       message: 'Reserva no encontrada.',
@@ -1143,10 +1167,11 @@ describe('ReservasNegocioService (MVP-24)', () => {
   });
 
   it('control negativo: 409 si la solicitud ya venció y no la acepta', async () => {
-    const { servicio, actualizaciones, comprobarDisponibilidad } = prepararAceptar({
-      ...PENDIENTE,
-      venceEn: new Date('2026-11-02T11:59:59.000Z'),
-    });
+    const { servicio, actualizaciones, comprobarDisponibilidad } =
+      prepararAceptar({
+        ...PENDIENTE,
+        venceEn: new Date('2026-11-02T11:59:59.000Z'),
+      });
 
     await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
       message: 'La solicitud ya venció y no se puede aceptar ni rechazar.',
@@ -1205,11 +1230,12 @@ describe('ReservasNegocioService (MVP-24)', () => {
   });
 
   it('control negativo: 409 si la reserva quedó fuera del horario y no la confirma', async () => {
-    const { servicio, actualizaciones, comprobarDisponibilidad } = prepararAceptar({
-      ...PENDIENTE,
-      inicio: new Date('2026-11-02T14:00:00.000Z'), // 08:00 local
-      fin: new Date('2026-11-02T15:00:00.000Z'), // 09:00 local
-    });
+    const { servicio, actualizaciones, comprobarDisponibilidad } =
+      prepararAceptar({
+        ...PENDIENTE,
+        inicio: new Date('2026-11-02T14:00:00.000Z'), // 08:00 local
+        fin: new Date('2026-11-02T15:00:00.000Z'), // 09:00 local
+      });
 
     await expect(servicio.aceptar(usuario, 'res-1')).rejects.toMatchObject({
       message:
@@ -1250,8 +1276,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
       motivo: null,
     });
     expect(
-      actualizaciones.find((cambio) => cambio.ruta === 'reservas/res-1')
-        ?.datos,
+      actualizaciones.find((cambio) => cambio.ruta === 'reservas/res-1')?.datos,
     ).toMatchObject({
       estado: 'confirmada',
       actualizadaEn: new Date('2026-11-02T12:00:00.000Z'),
@@ -1317,8 +1342,7 @@ describe('ReservasNegocioService (MVP-24)', () => {
       motivo: 'No hay personal ese día',
     });
     expect(
-      actualizaciones.find((cambio) => cambio.ruta === 'reservas/res-1')
-        ?.datos,
+      actualizaciones.find((cambio) => cambio.ruta === 'reservas/res-1')?.datos,
     ).toMatchObject({
       estado: 'rechazada',
       motivo: 'No hay personal ese día',
