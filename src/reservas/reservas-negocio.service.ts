@@ -1,6 +1,8 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { FieldPath } from 'firebase-admin/firestore';
@@ -60,13 +62,6 @@ interface Pagina {
 
 type FiltroEfectivo = (documento: QueryDocumentSnapshot) => boolean;
 
-/**
- * Consulta las reservas del negocio autenticado (MVP-22).
- *
- * - Solo lee reservas con `negocioId` igual al uid del token (RN-46).
- * - Sin estado devuelve primero las Pendientes y luego el resto.
- * - Una Pendiente con `venceEn` vencido se devuelve como `rechazada_vencimiento`.
- */
 @Injectable()
 export class ReservasNegocioService {
   constructor(private readonly firebase: FirebaseService) {}
@@ -90,7 +85,6 @@ export class ReservasNegocioService {
           'La vista de próximas solo admite el estado confirmada.',
         );
       }
-      // Próximas siempre empieza en el instante actual, aunque desde sea anterior.
       const desde = rango.desde && rango.desde > ahora ? rango.desde : ahora;
       pagina = await this.leerSimple(
         negocioId,
@@ -113,6 +107,35 @@ export class ReservasNegocioService {
 
     return this.construirRespuesta(pagina, ahora);
   }
+
+  // --- MÉTODO PARA EL DETALLE DE LA RESERVA (MVP-23) ---
+  async obtenerDetalle(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<ReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    const documento = await this.firebase
+      .firestore()
+      .collection('reservas')
+      .doc(id)
+      .get();
+
+    // RN-46: Solo el dueño del negocio puede ver su reserva.
+    if (!documento.exists || documento.data()?.negocioId !== negocioId) {
+      throw new NotFoundException('No encontramos esta reserva.');
+    }
+
+    const ahora = new Date();
+    // Hacemos el cast para que TypeScript no se queje.
+    const clientes = await this.cargarClientes([documento as QueryDocumentSnapshot]);
+    
+    return this.aReserva(documento as QueryDocumentSnapshot, ahora, clientes);
+  }
+  // ------------------------------------------------------
 
   private async leerSimple(
     negocioId: string,
@@ -144,7 +167,6 @@ export class ReservasNegocioService {
     filtro: ListarReservasNegocioDto,
     ahora: Date,
   ): Promise<Pagina> {
-    // Al filtrar por vencidas también se incluyen las Pendientes cuyo venceEn pasó.
     const estados: EstadoReserva[] =
       estado === ROL_VENCIDA ? [ROL_PENDIENTE, ROL_VENCIDA] : [estado];
     return this.leerSimple(negocioId, estados, rango, filtro, ahora, estado);
@@ -159,7 +181,6 @@ export class ReservasNegocioService {
     const cursor = await this.cursorPorDefecto(negocioId, filtro.cursor, ahora);
     const documentos: QueryDocumentSnapshot[] = [];
 
-    // Las Pendientes siempre van antes que cualquier otro estado.
     const fasePendiente = cursor === null || cursor.fase === ROL_PENDIENTE;
 
     if (fasePendiente) {
@@ -190,7 +211,6 @@ export class ReservasNegocioService {
         [...ESTADOS_NO_PENDIENTES, ROL_PENDIENTE],
         rango,
       ).orderBy(FieldPath.documentId(), 'asc');
-      // El cursor solo aplica al resto cuando la página anterior terminó ahí.
       if (!fasePendiente && cursor) {
         consultaResto = consultaResto.startAfter(
           new Date(cursor.inicio),
@@ -254,7 +274,6 @@ export class ReservasNegocioService {
         'El cursor no es válido para este negocio.',
       );
     }
-    // Compatibilidad con los ids emitidos antes de introducir cursores estables.
     const documento = await this.obtenerCursor(negocioId, texto);
     const inicio = fechaAUtc(documento?.data()?.inicio);
     if (!documento || !inicio)
@@ -276,7 +295,6 @@ export class ReservasNegocioService {
     rango: RangoConsulta,
   ): Query {
     const reservas = this.firebase.firestore().collection('reservas');
-    // RN-46: solo reservas del negocio del token.
     let consulta: Query = reservas.where('negocioId', '==', negocioId);
 
     consulta =
@@ -465,7 +483,7 @@ export class ReservasNegocioService {
   }
 
   private aReserva(
-    documento: QueryDocumentSnapshot,
+    documento: QueryDocumentSnapshot | DocumentSnapshot,
     ahora: Date,
     clientes: Map<string, ClienteReservaDto>,
   ): ReservaNegocioDto {
@@ -529,5 +547,63 @@ export class ReservasNegocioService {
       duracionMin:
         typeof servicio.duracionMin === 'number' ? servicio.duracionMin : null,
     };
+  }
+    async cancelar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+    dto: { motivo: string },
+  ) {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    const db = this.firebase.firestore();
+    const reservaRef = db.collection('reservas').doc(id);
+
+    return await db.runTransaction(async (transaction) => {
+      const doc = await transaction.get(reservaRef);
+
+      if (!doc.exists || doc.data()?.negocioId !== negocioId) {
+        throw new NotFoundException('La reserva no existe.');
+      }
+
+      const datos = doc.data()!;
+      const ahora = new Date();
+      const estadoEfectivo = this.estadoEfectivo(datos, ahora);
+
+      // Validaciones de estado
+      if (estadoEfectivo === 'pendiente') {
+        throw new ConflictException('Las solicitudes pendientes no se cancelan: recházala.');
+      }
+      if (estadoEfectivo !== 'confirmada') {
+        throw new ConflictException(`Esta reserva ya no se puede cancelar porque está ${estadoEfectivo}.`);
+      }
+
+      // Validación de tiempo
+      const inicio = fechaAUtc(datos.inicio);
+      if (!inicio || inicio.getTime() <= ahora.getTime()) {
+        throw new ConflictException('La cita ya comenzó; esta reserva ya no se puede cancelar.');
+      }
+
+      // Actualización en Firestore
+      const canceladaEn = new Date();
+      transaction.update(reservaRef, {
+        estado: 'cancelada',
+        motivo: dto.motivo,
+        canceladaPor: 'negocio',
+        canceladaEn,
+        actualizadaEn: canceladaEn,
+      });
+
+      return {
+        id,
+        folio: datos.folio,
+        estado: 'cancelada',
+        motivo: dto.motivo,
+        canceladaPor: 'negocio',
+        canceladaEn: canceladaEn.toISOString(),
+      };
+    });
   }
 }
