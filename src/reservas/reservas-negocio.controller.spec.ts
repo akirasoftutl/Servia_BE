@@ -104,4 +104,66 @@ describe('ReservasNegocioController (MVP-22)', () => {
     );
     expect(obtenerDetalle).toHaveBeenCalledExactlyOnceWith(usuario, 'res-1');
   });
+  it('documenta aceptar en Swagger (MVP-24)', () => {
+    const metodo = Object.getOwnPropertyDescriptor(
+      ReservasNegocioController.prototype,
+      'aceptar',
+    )!.value as () => void;
+    const operacion = Reflect.getMetadata('swagger/apiOperation', metodo);
+    const respuestas = Reflect.getMetadata('swagger/apiResponse', metodo);
+    const parametros = Reflect.getMetadata('swagger/apiParameters', metodo);
+
+    expect(operacion.summary).toContain('MVP-24');
+    expect(operacion.description).toContain('RN-61');
+    expect(respuestas[200].description).toContain('aceptada');
+    expect(respuestas[400].description).toContain('La reserva no es válida.');
+    expect(respuestas[401].description).toContain('token');
+    expect(respuestas[403].description).toContain('negocio');
+    expect(respuestas[404].description).toContain('Reserva no encontrada.');
+    expect(respuestas[409].description).toContain('409');
+    expect(parametros).toBeDefined();
+  });
+
+  it('delega aceptar al servicio', async () => {
+    const resultado = { id: 'res-1', estado: 'confirmada' } as any;
+    const aceptar = vi.fn().mockResolvedValue(resultado);
+    const controlador = new ReservasNegocioController({
+      aceptar,
+    } as unknown as ReservasNegocioService);
+
+    expect(await controlador.aceptar(usuario, 'res-1')).toBe(resultado);
+    expect(aceptar).toHaveBeenCalledExactlyOnceWith(usuario, 'res-1');
+  });
+
+  it('documenta rechazar en Swagger (MVP-24)', () => {
+    const metodo = Object.getOwnPropertyDescriptor(
+      ReservasNegocioController.prototype,
+      'rechazar',
+    )!.value as () => void;
+    const operacion = Reflect.getMetadata('swagger/apiOperation', metodo);
+    const respuestas = Reflect.getMetadata('swagger/apiResponse', metodo);
+    const parametros = Reflect.getMetadata('swagger/apiParameters', metodo);
+
+    expect(operacion.summary).toContain('MVP-24');
+    expect(operacion.description).toContain('RN-56');
+    expect(respuestas[200].description).toContain('rechazada');
+    expect(respuestas[400].description).toContain('La reserva no es válida');
+    expect(respuestas[401].description).toContain('token');
+    expect(respuestas[403].description).toContain('negocio');
+    expect(respuestas[404].description).toContain('Reserva no encontrada.');
+    expect(respuestas[409].description).toContain('409');
+    expect(parametros).toBeDefined();
+  });
+
+  it('delega rechazar al servicio con motivo', async () => {
+    const resultado = { id: 'res-1', estado: 'rechazada' } as any;
+    const rechazar = vi.fn().mockResolvedValue(resultado);
+    const controlador = new ReservasNegocioController({
+      rechazar,
+    } as unknown as ReservasNegocioService);
+    const dto = { motivo: 'No hay disponibilidad.' };
+
+    expect(await controlador.rechazar(usuario, 'res-1', dto)).toBe(resultado);
+    expect(rechazar).toHaveBeenCalledExactlyOnceWith(usuario, 'res-1', dto);
+  });
 });

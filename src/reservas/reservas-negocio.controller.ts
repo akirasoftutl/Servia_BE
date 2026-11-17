@@ -1,7 +1,8 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -15,6 +16,7 @@ import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { ListarReservasNegocioDto } from './dto/listar-reservas-negocio.dto.js';
 import { RespuestaReservasNegocioDto } from './dto/respuesta-reserva-negocio.dto.js';
 import { RespuestaDetalleReservaNegocioDto } from './dto/respuesta-detalle-reserva-negocio.dto.js';
+import { RechazarReservaDto } from './dto/rechazar-reserva.dto.js';
 import { ReservasNegocioService } from './reservas-negocio.service.js';
 
 @ApiTags('reservas')
@@ -85,5 +87,81 @@ export class ReservasNegocioController {
     @Param('id') id: string,
   ): Promise<RespuestaDetalleReservaNegocioDto> {
     return this.reservasNegocioService.obtenerDetalle(usuario, id);
+  }
+
+  @Patch('negocio/:id/aceptar')
+  @ApiOperation({
+    summary: 'Aceptar una solicitud de reserva del negocio (MVP-24)',
+    description:
+      'Acepta una solicitud de reserva en estado Pendiente si su horario sigue dentro del horario de atención del negocio (RN-61) y no colisiona con bloqueos activos ni con otra reserva confirmada (RN-56). Guarda estado=confirmada y responde 200 con el detalle actualizado de la reserva.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador único de la reserva en Firestore',
+    example: 'res_123abc',
+  })
+  @ApiOkResponse({
+    description: 'Solicitud de reserva aceptada y confirmada exitosamente.',
+    type: RespuestaDetalleReservaNegocioDto,
+  })
+  @ApiBadRequestResponse({
+    description: '400: La reserva no es válida.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  @ApiNotFoundResponse({
+    description: '404: Reserva no encontrada.',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: La solicitud ya venció, no está pendiente, o el horario quedó fuera del horario de atención o ya no está disponible.',
+  })
+  async aceptar(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    return this.reservasNegocioService.aceptar(usuario, id);
+  }
+
+  @Patch('negocio/:id/rechazar')
+  @ApiOperation({
+    summary: 'Rechazar una solicitud de reserva del negocio (MVP-24)',
+    description:
+      'Rechaza una solicitud de reserva en estado Pendiente indicando un motivo obligatorio (de 1 a 500 caracteres) (RN-56). Guarda estado=rechazada y libera el horario para la disponibilidad del negocio (RN-41). Responde 200 con el detalle actualizado de la reserva.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Identificador único de la reserva en Firestore',
+    example: 'res_123abc',
+  })
+  @ApiOkResponse({
+    description: 'Solicitud de reserva rechazada exitosamente.',
+    type: RespuestaDetalleReservaNegocioDto,
+  })
+  @ApiBadRequestResponse({
+    description: '400: La reserva no es válida o el motivo es inválido.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  @ApiNotFoundResponse({
+    description: '404: Reserva no encontrada.',
+  })
+  @ApiConflictResponse({
+    description: '409: La solicitud ya venció o no está en estado pendiente.',
+  })
+  async rechazar(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+    @Body() dto: RechazarReservaDto,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    return this.reservasNegocioService.rechazar(usuario, id, dto);
   }
 }

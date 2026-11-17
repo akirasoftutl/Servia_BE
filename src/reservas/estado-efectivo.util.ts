@@ -33,6 +33,12 @@ export function estadoEfectivo(datos: unknown, ahora: Date): EstadoReserva {
     : ROL_PENDIENTE;
 }
 
+/**
+ * Calcula los segundos restantes antes de que expire una reserva.
+ * - Si es 'pendiente' y tiene venceEn en el futuro: segundos restantes (> 0).
+ * - Si era 'pendiente' pero ya venció: 0.
+ * - En cualquier otro caso: null.
+ */
 export function calcularSegundosRestantes(
   datos: unknown,
   estado: EstadoReserva,
