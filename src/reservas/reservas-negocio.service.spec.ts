@@ -1,5 +1,9 @@
 import { direccion } from '../negocios/direccion.fixture.js';
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
@@ -709,5 +713,181 @@ describe('ReservasNegocioService (MVP-22)', () => {
     const { servicio, db } = preparar([]);
     await servicio.listar(usuario, dto());
     expect(db.collection).not.toHaveBeenCalledWith('negocios');
+  });
+});
+describe('obtenerDetalle (MVP-23)', () => {
+  it('401 si falta el usuario autenticado', async () => {
+    const { servicio } = preparar([]);
+    await expect(
+      servicio.obtenerDetalle(undefined, 'res-1'),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it.each([
+    ['vacío', ''],
+    ['solo espacios', '   '],
+    ['con diagonal', 'res/123'],
+    ['con diagonal intermedia', 'abc/def'],
+  ])('400 «La reserva no es válida.» si el id es %s', async (_caso, id) => {
+    const { servicio } = preparar([]);
+    await expect(servicio.obtenerDetalle(usuario, id)).rejects.toThrow(
+      new BadRequestException('La reserva no es válida.'),
+    );
+  });
+
+  it('404 «Reserva no encontrada.» si la reserva no existe', async () => {
+    const { servicio } = preparar([]);
+    await expect(
+      servicio.obtenerDetalle(usuario, 'inexistente'),
+    ).rejects.toThrow(new NotFoundException('Reserva no encontrada.'));
+  });
+
+  it('404 «Reserva no encontrada.» si la reserva pertenece a otro negocio (RN-46)', async () => {
+    // Control negativo: la reserva 'ajena' existe en Firestore y contiene datos válidos,
+    // pero su negocioId es 'n2'. La prueba falla si se omite la validación de negocioId !== usuario.uid.
+    const { servicio } = preparar([
+      reserva('ajena', {
+        negocioId: 'n2',
+        folio: 'SRV-AJENA1',
+        estado: 'confirmada',
+        clienteUid: 'c1',
+      }),
+    ]);
+
+    await expect(servicio.obtenerDetalle(usuario, 'ajena')).rejects.toThrow(
+      new NotFoundException('Reserva no encontrada.'),
+    );
+  });
+
+  it('devuelve el detalle completo de la reserva y del cliente (200 OK)', async () => {
+    const { servicio } = preparar(
+      [
+        reserva('res-1', {
+          folio: 'SRV-ABC123',
+          estado: 'confirmada',
+          inicio: new Date('2026-11-02T16:00:00.000Z'),
+          fin: new Date('2026-11-02T17:00:00.000Z'),
+          servicio: {
+            id: 'srv-1',
+            nombre: 'Corte de cabello',
+            precio: 150,
+            duracionMin: 60,
+          },
+          observaciones: 'Por favor con tijera.',
+          motivo: null,
+          clienteUid: 'c1',
+        }),
+      ],
+      {
+        c1: {
+          nombre: 'Juan Pérez',
+          telefono: '4771234567',
+          correo: 'juan@example.com',
+        },
+      },
+    );
+
+    const detalle = await servicio.obtenerDetalle(usuario, 'res-1');
+
+    expect(detalle).toEqual({
+      id: 'res-1',
+      folio: 'SRV-ABC123',
+      estado: 'confirmada',
+      inicio: '2026-11-02T16:00:00.000Z',
+      fin: '2026-11-02T17:00:00.000Z',
+      venceEn: null,
+      segundosRestantes: null,
+      servicio: {
+        id: 'srv-1',
+        nombre: 'Corte de cabello',
+        precio: 150,
+        duracionMin: 60,
+      },
+      cliente: {
+        nombre: 'Juan Pérez',
+        telefono: '4771234567',
+        correo: 'juan@example.com',
+      },
+      observaciones: 'Por favor con tijera.',
+      motivo: null,
+    });
+  });
+
+  it('entrega una Pendiente vencida como rechazada_vencimiento y segundosRestantes: 0', async () => {
+    const { servicio } = preparar([
+      reserva('res-vencida', {
+        estado: 'pendiente',
+        inicio: new Date('2026-11-02T15:00:00.000Z'),
+        venceEn: new Date('2026-11-02T10:00:00.000Z'),
+        clienteUid: 'c1',
+      }),
+    ]);
+
+    const detalle = await servicio.obtenerDetalle(usuario, 'res-vencida');
+
+    expect(detalle.estado).toBe('rechazada_vencimiento');
+    expect(detalle.segundosRestantes).toBe(0);
+    expect(detalle.venceEn).toBe('2026-11-02T10:00:00.000Z');
+  });
+
+  it('calcula segundosRestantes para una Pendiente vigente', async () => {
+    const { servicio } = preparar([
+      reserva('res-pendiente', {
+        estado: 'pendiente',
+        inicio: new Date('2026-11-02T15:00:00.000Z'),
+        venceEn: new Date('2026-11-02T14:00:00.000Z'),
+        clienteUid: 'c1',
+      }),
+    ]);
+
+    const detalle = await servicio.obtenerDetalle(usuario, 'res-pendiente');
+
+    expect(detalle.estado).toBe('pendiente');
+    expect(detalle.segundosRestantes).toBe(7200);
+    expect(detalle.venceEn).toBe('2026-11-02T14:00:00.000Z');
+  });
+
+  it('devuelve cliente con campos vacíos y responde 200 si el cliente no existe en usuarios', async () => {
+    const { servicio } = preparar(
+      [
+        reserva('res-sin-cliente', {
+          clienteUid: 'cliente-inexistente',
+        }),
+      ],
+      {},
+    );
+
+    const detalle = await servicio.obtenerDetalle(usuario, 'res-sin-cliente');
+
+    expect(detalle.cliente).toEqual({
+      nombre: '',
+      telefono: null,
+      correo: null,
+    });
+    expect(detalle.id).toBe('res-sin-cliente');
+  });
+
+  it('devuelve motivo cuando la reserva fue rechazada o cancelada', async () => {
+    const { servicio } = preparar([
+      reserva('res-rechazada', {
+        estado: 'rechazada',
+        motivo: 'No hay insumos suficientes.',
+        clienteUid: 'c1',
+      }),
+    ]);
+
+    const detalle = await servicio.obtenerDetalle(usuario, 'res-rechazada');
+
+    expect(detalle.estado).toBe('rechazada');
+    expect(detalle.motivo).toBe('No hay insumos suficientes.');
+  });
+
+  it('prueba de regresión: listar (GET /reservas/negocio) sigue funcionando como antes', async () => {
+    const { servicio } = preparar([reserva('r1'), reserva('r2')]);
+
+    const respuesta = await servicio.listar(usuario, dto());
+
+    expect(respuesta.items).toHaveLength(2);
+    expect(respuesta.items.map((r) => r.id)).toEqual(['r1', 'r2']);
   });
 });
