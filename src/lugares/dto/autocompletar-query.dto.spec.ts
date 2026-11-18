@@ -79,14 +79,31 @@ describe('AutocompletarQueryDto (Servia_BE#61)', () => {
     });
   }
 
-  it('acepta sesion de 64 caracteres y rechaza la de 65', async () => {
-    expect(
-      (await validar({ q: 'abc', sesion: 'a'.repeat(64) })).errores,
-    ).toHaveLength(0);
-    const { errores } = await validar({ q: 'abc', sesion: 'a'.repeat(65) });
-    expect(errores[0].constraints).toHaveProperty(
-      'maxLength',
-      'El parámetro sesion debe tener como máximo 64 caracteres.',
-    );
+  it('acepta sesion de 36 caracteres y un UUID v4', async () => {
+    for (const sesion of [
+      'a'.repeat(36),
+      '6f1c2a8e-3b4d-4e5f-9a0b-1c2d3e4f5a6b',
+      'Abc_123-xyz',
+    ]) {
+      expect((await validar({ q: 'abc', sesion })).errores).toHaveLength(0);
+    }
   });
+
+  for (const [caso, sesion] of [
+    ['de 37 caracteres', 'a'.repeat(37)],
+    ['con espacio interno', 'abc def'],
+    ['con acento', 'sesión'],
+    ['con +', 'abc+def'],
+    ['con /', 'abc/def'],
+    ['con =', 'abc='],
+  ] as const) {
+    it(`rechaza sesion ${caso}`, async () => {
+      const { errores } = await validar({ q: 'abc', sesion });
+      expect(errores.map((e) => e.property)).toEqual(['sesion']);
+      expect(errores[0].constraints).toHaveProperty(
+        'matches',
+        'El parámetro sesion debe tener de 1 a 36 caracteres: solo letras sin acento, números, guion (-) y guion bajo (_).',
+      );
+    });
+  }
 });

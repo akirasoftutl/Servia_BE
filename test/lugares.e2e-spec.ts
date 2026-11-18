@@ -160,6 +160,8 @@ describe('Autocompletar el domicilio por HTTP con un cliente falso (Servia_BE#61
     ['q de 101 caracteres', { q: 'a'.repeat(101), sesion: 's' }, 'q'],
     ['q solo espacios', { q: '     ', sesion: 's' }, 'q'],
     ['sin sesion', { q: 'abc' }, 'sesion'],
+    ['sesion de 37 caracteres', { q: 'abc', sesion: 'a'.repeat(37) }, 'sesion'],
+    ['sesion con +', { q: 'abc', sesion: 'abc+def' }, 'sesion'],
   ] as const) {
     it(`responde 400 con ${caso} sin llamar a Google`, async () => {
       const respuesta = await request(app.getHttpServer())
