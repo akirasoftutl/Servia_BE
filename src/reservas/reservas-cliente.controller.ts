@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -6,6 +6,7 @@ import {
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
   ApiUnauthorizedResponse,
@@ -13,7 +14,9 @@ import {
 import { SoloCliente, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { CrearReservaDto } from './dto/crear-reserva.dto.js';
+import { ListarReservasClienteDto } from './dto/listar-reservas-cliente.dto.js';
 import { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
+import { RespuestaReservasClienteDto } from './dto/respuesta-reserva-cliente.dto.js';
 import { ReservasClienteService } from './reservas-cliente.service.js';
 
 @ApiTags('reservas')
@@ -23,6 +26,33 @@ export class ReservasClienteController {
   constructor(
     private readonly reservasClienteService: ReservasClienteService,
   ) {}
+
+  @Get('mias')
+  @SoloCliente()
+  @ApiOperation({
+    summary: 'Ver mis reservas (MVP-19)',
+    description:
+      'Devuelve únicamente las reservas del cliente del token (RN-45). Por defecto, vista=proximas muestra las Pendientes no vencidas y las Confirmadas con inicio posterior a ahora, de la más cercana a la más lejana; vista=historial muestra las demás (pasadas, Rechazadas, Rechazadas por vencimiento, Canceladas y Completadas), de la más reciente a la más antigua. Una Pendiente con venceEn en el pasado se devuelve como rechazada_vencimiento aunque la tarea de MVP-25 todavía no la haya cambiado (RN-58, D5). Cada reserva incluye folio, estado, inicio y fin en UTC, la copia del servicio guardada en la reserva y el negocio con su nombre leído de negocios/{negocioId}. Paginación por cursor con limite (20 por defecto, máximo 50); un cursor que no sea de una reserva del cliente responde 400.',
+  })
+  @ApiOkResponse({
+    description: 'Reservas del cliente obtenidas exitosamente.',
+    type: RespuestaReservasClienteDto,
+  })
+  @ApiBadRequestResponse({
+    description: '400: Vista, límite o cursor inválidos.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo cliente (RN-09).',
+  })
+  async listarMias(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Query() filtro: ListarReservasClienteDto,
+  ): Promise<RespuestaReservasClienteDto> {
+    return this.reservasClienteService.listar(usuario, filtro);
+  }
 
   @Post()
   @SoloCliente()

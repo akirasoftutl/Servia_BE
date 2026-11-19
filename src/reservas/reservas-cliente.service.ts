@@ -6,17 +6,43 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { FieldValue } from 'firebase-admin/firestore';
-import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import type {
+  DocumentSnapshot,
+  Firestore,
+  Query,
+  QueryDocumentSnapshot,
+  Transaction,
+} from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
 import type { CrearReservaDto } from './dto/crear-reserva.dto.js';
+import type {
+  ListarReservasClienteDto,
+  VistaReservasCliente,
+} from './dto/listar-reservas-cliente.dto.js';
 import type { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
+import type {
+  NegocioReservaClienteDto,
+  ReservaClienteDto,
+  RespuestaReservasClienteDto,
+} from './dto/respuesta-reserva-cliente.dto.js';
+import {
+  estadoEfectivo,
+  ROL_PENDIENTE,
+  servicioDe,
+} from './estado-efectivo.util.js';
+import { fechaAUtc } from './fechas-reserva.util.js';
 import { generarFolio } from './folio.util.js';
 
 /** RN-57: el negocio tiene hasta 2 horas para responder. */
 const PLAZO_RESPUESTA_MS = 2 * 60 * 60 * 1000;
 const INTENTOS_FOLIO = 5;
+
+interface Pagina {
+  documentos: QueryDocumentSnapshot[];
+  siguiente: string | null;
+}
 
 /**
  * Solicitud de reserva del cliente (MVP-18).
@@ -34,6 +60,207 @@ export class ReservasClienteService {
     private readonly firebase: FirebaseService,
     private readonly disponibilidad: DisponibilidadService,
   ) {}
+
+  /**
+   * Reservas del cliente autenticado para la pantalla «Mis reservas».
+   *
+   * - Solo lee reservas con `clienteUid` igual al uid del token (RN-45).
+   * - «Próximas»: estado efectivo Pendiente o Confirmada con inicio posterior a
+   *   ahora, de la más cercana a la más lejana.
+   * - «Historial»: todas las demás, de la más reciente a la más antigua.
+   * - Una Pendiente con `venceEn` vencido se devuelve como
+   *   `rechazada_vencimiento` aunque la tarea programada no haya corrido
+   *   (RN-58, D5).
+   */
+  async listar(
+    usuario: UsuarioAutenticado | undefined,
+    filtro: ListarReservasClienteDto,
+  ): Promise<RespuestaReservasClienteDto> {
+    // RN-45: el cliente sale del token, nunca de un parámetro de la petición.
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    const ahora = new Date();
+    const vista = filtro.vista ?? 'proximas';
+    if (vista !== 'proximas' && vista !== 'historial') {
+      throw new BadRequestException(
+        'La vista debe ser "proximas" u "historial".',
+      );
+    }
+
+    const pagina = await this.leerPagina(clienteUid, vista, filtro, ahora);
+    const negocios = await this.cargarNegocios(pagina.documentos);
+
+    return {
+      items: pagina.documentos.map((documento) =>
+        this.aReserva(documento, ahora, negocios),
+      ),
+      siguiente: pagina.siguiente,
+    };
+  }
+
+  /** Construye la consulta sobre el índice clienteUid + inicio de cada vista. */
+  private consulta(
+    clienteUid: string,
+    vista: VistaReservasCliente,
+    ahora: Date,
+  ): Query {
+    let consulta: Query = this.firebase
+      .firestore()
+      .collection('reservas')
+      .where('clienteUid', '==', clienteUid);
+
+    consulta =
+      vista === 'proximas'
+        ? consulta.where('inicio', '>', ahora).orderBy('inicio', 'asc')
+        : consulta.orderBy('inicio', 'desc');
+
+    return consulta;
+  }
+
+  /** Complemento de «próximas»: pasado o con un estado ya resuelto. */
+  private perteneceAVista(
+    documento: QueryDocumentSnapshot,
+    vista: VistaReservasCliente,
+    ahora: Date,
+  ): boolean {
+    const datos = documento.data() ?? {};
+    const estado = estadoEfectivo(datos, ahora);
+    const inicio = fechaAUtc(datos.inicio);
+    const esFutura = inicio !== null && inicio.getTime() > ahora.getTime();
+    const esPendienteOConfirmada =
+      estado === ROL_PENDIENTE || estado === 'confirmada';
+
+    return vista === 'proximas'
+      ? esFutura && esPendienteOConfirmada
+      : !esFutura || !esPendienteOConfirmada;
+  }
+
+  private async leerPagina(
+    clienteUid: string,
+    vista: VistaReservasCliente,
+    filtro: ListarReservasClienteDto,
+    ahora: Date,
+  ): Promise<Pagina> {
+    const cursor = await this.cursorDelCliente(clienteUid, filtro.cursor);
+    let consulta = this.consulta(clienteUid, vista, ahora);
+    if (cursor) {
+      consulta = consulta.startAfter(cursor);
+    }
+
+    // El estado efectivo no se puede consultar en Firestore: se filtra en
+    // memoria leyendo lotes hasta completar la página (RN-58).
+    const documentos: QueryDocumentSnapshot[] = [];
+    while (documentos.length <= filtro.limite) {
+      const faltan = filtro.limite + 1 - documentos.length;
+      const snapshot = await consulta.limit(faltan).get();
+
+      for (const documento of snapshot.docs) {
+        if (this.perteneceAVista(documento, vista, ahora)) {
+          documentos.push(documento);
+          if (documentos.length > filtro.limite) {
+            break;
+          }
+        }
+      }
+
+      if (
+        documentos.length > filtro.limite ||
+        snapshot.docs.length < faltan ||
+        snapshot.docs.length === 0
+      ) {
+        break;
+      }
+
+      consulta = consulta.startAfter(snapshot.docs[snapshot.docs.length - 1]);
+    }
+
+    const pagina = documentos.slice(0, filtro.limite);
+    return {
+      documentos: pagina,
+      siguiente:
+        documentos.length > filtro.limite && pagina.length > 0
+          ? pagina[pagina.length - 1].id
+          : null,
+    };
+  }
+
+  private async cursorDelCliente(
+    clienteUid: string,
+    cursor?: string,
+  ): Promise<DocumentSnapshot | null> {
+    if (cursor === undefined) {
+      return null;
+    }
+
+    const snapshot = await this.firebase
+      .firestore()
+      .collection('reservas')
+      .doc(cursor)
+      .get();
+
+    if (!snapshot.exists || snapshot.data()?.clienteUid !== clienteUid) {
+      throw new BadRequestException(
+        'El cursor no corresponde a una reserva del cliente.',
+      );
+    }
+
+    return snapshot;
+  }
+
+  /** Una sola lectura por negocio distinto de la página (D5). */
+  private async cargarNegocios(
+    documentos: QueryDocumentSnapshot[],
+  ): Promise<Map<string, NegocioReservaClienteDto>> {
+    const ids = [
+      ...new Set(
+        documentos
+          .map((documento) => documento.data()?.negocioId)
+          .filter(
+            (id): id is string => typeof id === 'string' && id.length > 0,
+          ),
+      ),
+    ];
+
+    const negocios = this.firebase.firestore().collection('negocios');
+    const entradas = await Promise.all(
+      ids.map(async (id) => {
+        const snapshot = await negocios.doc(id).get();
+        const datos = snapshot.exists ? (snapshot.data() ?? {}) : {};
+        return [
+          id,
+          {
+            id,
+            nombre: typeof datos.nombre === 'string' ? datos.nombre : '',
+          },
+        ] as const;
+      }),
+    );
+
+    return new Map(entradas);
+  }
+
+  private aReserva(
+    documento: QueryDocumentSnapshot,
+    ahora: Date,
+    negocios: Map<string, NegocioReservaClienteDto>,
+  ): ReservaClienteDto {
+    const datos = documento.data() ?? {};
+    const negocioId =
+      typeof datos.negocioId === 'string' ? datos.negocioId : '';
+
+    return {
+      id: documento.id,
+      folio: typeof datos.folio === 'string' ? datos.folio : '',
+      estado: estadoEfectivo(datos, ahora),
+      inicio: fechaAUtc(datos.inicio)?.toISOString() ?? '',
+      fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+      servicio: servicioDe(datos.servicio),
+      negocio: negocios.get(negocioId) ?? { id: negocioId, nombre: '' },
+    };
+  }
 
   async crear(
     usuario: UsuarioAutenticado | undefined,

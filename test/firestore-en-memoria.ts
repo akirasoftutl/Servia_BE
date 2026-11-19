@@ -39,6 +39,8 @@ export class FirestoreEnMemoria {
   readonly versiones = new Map<string, number>();
   /** Intentos de transacción iniciados (incluye reintentos). */
   intentos = 0;
+  /** Rutas leídas con doc(...).get(), para comprobar cuántas lecturas se hacen. */
+  readonly lecturas: string[] = [];
 
   collection(nombre: string): Coleccion {
     return new Coleccion(this, nombre);
@@ -86,12 +88,50 @@ export class FirestoreEnMemoria {
   }
 }
 
+type Orden = [campo: string, direccion: 'asc' | 'desc'];
+type Direccion = Orden[1];
+
+function comparar(a: unknown, b: unknown): number {
+  if (a === b) return 0;
+  if (a === undefined || a === null) return -1;
+  if (b === undefined || b === null) return 1;
+  return (a as number | string) < (b as number | string) ? -1 : 1;
+}
+
+function compararClaves(
+  a: unknown[],
+  b: unknown[],
+  direcciones: Direccion[],
+): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const diferencia = comparar(a[i], b[i]);
+    if (diferencia !== 0) {
+      return direcciones[i] === 'desc' ? -diferencia : diferencia;
+    }
+  }
+  return a.length - b.length;
+}
+
+function esInstantanea(
+  valor: unknown,
+): valor is { id: string; data: () => Datos | undefined } {
+  return (
+    typeof valor === 'object' &&
+    valor !== null &&
+    typeof (valor as { data?: unknown }).data === 'function' &&
+    typeof (valor as { id?: unknown }).id === 'string'
+  );
+}
+
 class Consulta {
   constructor(
     protected readonly db: FirestoreEnMemoria,
     readonly ruta: string,
     private readonly filtros: Filtro[] = [],
     private readonly limite?: number,
+    private readonly ordenes: Orden[] = [],
+    private readonly posterior?: unknown[],
   ) {}
 
   where(campo: string, operador: string, valor: unknown): Consulta {
@@ -100,33 +140,117 @@ class Consulta {
       this.ruta,
       [...this.filtros, [campo, operador, valor]],
       this.limite,
+      this.ordenes,
+      this.posterior,
+    );
+  }
+
+  orderBy(campo: string | object, direccion: Direccion = 'asc'): Consulta {
+    const nombre = typeof campo === 'string' ? campo : '__name__';
+    return new Consulta(
+      this.db,
+      this.ruta,
+      this.filtros,
+      this.limite,
+      [...this.ordenes, [nombre, direccion]],
+      this.posterior,
+    );
+  }
+
+  startAfter(...valores: unknown[]): Consulta {
+    return new Consulta(
+      this.db,
+      this.ruta,
+      this.filtros,
+      this.limite,
+      this.ordenes,
+      valores,
     );
   }
 
   limit(limite: number): Consulta {
-    return new Consulta(this.db, this.ruta, this.filtros, limite);
+    return new Consulta(
+      this.db,
+      this.ruta,
+      this.filtros,
+      limite,
+      this.ordenes,
+      this.posterior,
+    );
+  }
+
+  /** Firestore ordena por los campos de orderBy y usa el id como desempate. */
+  private camposDeOrden(): { campos: string[]; direcciones: Direccion[] } {
+    const campos = this.ordenes.map(([campo]) => campo);
+    const direcciones = this.ordenes.map(([, direccion]) => direccion);
+    if (!campos.includes('__name__')) {
+      campos.push('__name__');
+      direcciones.push('asc');
+    }
+    return { campos, direcciones };
+  }
+
+  private claveDe(datos: Datos, id: string, campos: string[]): unknown[] {
+    return campos.map((campo) =>
+      campo === '__name__' ? id : comparable(datos[campo]),
+    );
   }
 
   async get() {
     await ceder();
-    const docs = this.db
-      .documentos(this.ruta)
-      .filter(({ datos }) =>
-        this.filtros.every(([campo, operador, valor]) => {
-          const actual = comparable(datos[campo]) as number | string;
-          const esperado = comparable(valor) as number | string;
-          if (operador === '>=') return actual >= esperado;
-          if (operador === '<') return actual < esperado;
-          if (operador === '==') return actual === esperado;
-          throw new Error(`Operador no soportado: ${operador}`);
-        }),
-      )
-      .slice(0, this.limite)
-      .map(({ ruta, datos }) => ({
-        id: ruta.split('/').at(-1)!,
-        ref: new Documento(this.db, ruta),
-        data: () => ({ ...datos }),
-      }));
+    const { campos, direcciones } = this.camposDeOrden();
+    const coincidentes = this.db.documentos(this.ruta).filter(({ datos }) =>
+      this.filtros.every(([campo, operador, valor]) => {
+        const actual = comparable(datos[campo]);
+        if (operador === 'in') {
+          return (valor as unknown[]).some(
+            (opcion) => comparable(opcion) === actual,
+          );
+        }
+        const esperado = comparable(valor);
+        if (operador === '>') return comparar(actual, esperado) > 0;
+        if (operador === '>=') return comparar(actual, esperado) >= 0;
+        if (operador === '<') return comparar(actual, esperado) < 0;
+        if (operador === '<=') return comparar(actual, esperado) <= 0;
+        if (operador === '==') return actual === esperado;
+        throw new Error(`Operador no soportado: ${operador}`);
+      }),
+    );
+
+    const ordenados = [...coincidentes].sort((a, b) =>
+      compararClaves(
+        this.claveDe(a.datos, a.ruta.split('/').at(-1)!, campos),
+        this.claveDe(b.datos, b.ruta.split('/').at(-1)!, campos),
+        direcciones,
+      ),
+    );
+
+    let resultado = ordenados;
+    if (this.posterior && this.posterior.length > 0) {
+      const referencia = esInstantanea(this.posterior[0])
+        ? this.claveDe(
+            this.posterior[0].data() ?? {},
+            this.posterior[0].id,
+            campos,
+          )
+        : this.posterior.map(comparable);
+      resultado = ordenados.filter(
+        ({ datos, ruta }) =>
+          compararClaves(
+            this.claveDe(datos, ruta.split('/').at(-1)!, campos),
+            referencia,
+            direcciones,
+          ) > 0,
+      );
+    }
+
+    const pagina =
+      this.limite === undefined ? resultado : resultado.slice(0, this.limite);
+    const docs = pagina.map(({ ruta, datos }) => ({
+      id: ruta.split('/').at(-1)!,
+      ref: new Documento(this.db, ruta),
+      data: () => ({ ...datos }),
+    }));
     return { docs, empty: docs.length === 0, size: docs.length };
   }
 }
@@ -156,6 +280,7 @@ class Documento {
 
   async get() {
     await ceder();
+    this.db.lecturas.push(this.path);
     const datos = this.db.almacen.get(this.path);
     return {
       id: this.id,
