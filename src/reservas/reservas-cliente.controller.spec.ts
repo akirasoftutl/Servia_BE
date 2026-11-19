@@ -77,3 +77,57 @@ describe('ReservasClienteController (Mis reservas)', () => {
     expect(listar).toHaveBeenCalledExactlyOnceWith(cliente, filtro);
   });
 });
+
+describe('ReservasClienteController (Detalle MVP-20)', () => {
+  it('C5: exige cliente autenticado y documenta los códigos y el DTO', () => {
+    const metodo = metodoDe('obtenerDetalle');
+    const reflector = new Reflector();
+    expect(
+      reflector.getAllAndOverride(TIPO_CUENTA_REQUERIDO, [
+        metodo,
+        ReservasClienteController,
+      ]),
+    ).toBe('cliente');
+    expect(
+      reflector.getAllAndOverride(ES_PUBLICO, [
+        metodo,
+        ReservasClienteController,
+      ]),
+    ).toBeUndefined();
+    const respuestas = Reflect.getMetadata('swagger/apiResponse', metodo);
+    expect(Object.keys(respuestas).sort()).toEqual([
+      '200',
+      '400',
+      '401',
+      '403',
+      '404',
+    ]);
+    expect(respuestas[200].type.name).toBe('RespuestaDetalleReservaClienteDto');
+    expect(respuestas[400].description).toBe('La reserva no es válida.');
+    expect(respuestas[404].description).toBe('Reserva no encontrada.');
+    const descripcion = Reflect.getMetadata(
+      'swagger/apiOperation',
+      metodo,
+    ).description;
+    for (const texto of [
+      'RN-45',
+      'RN-58',
+      'D5',
+      'motivo',
+      'negocio',
+      'servicio',
+    ]) {
+      expect(descripcion).toContain(texto);
+    }
+  });
+
+  it('C1: delega el id y el usuario del token al servicio', async () => {
+    const resultado = { id: 'r1' };
+    const obtenerDetalle = vi.fn().mockResolvedValue(resultado);
+    const controlador = new ReservasClienteController({
+      obtenerDetalle,
+    } as unknown as ReservasClienteService);
+    expect(await controlador.obtenerDetalle(cliente, 'r1')).toBe(resultado);
+    expect(obtenerDetalle).toHaveBeenCalledExactlyOnceWith(cliente, 'r1');
+  });
+});
