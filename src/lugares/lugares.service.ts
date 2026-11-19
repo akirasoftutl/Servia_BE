@@ -5,6 +5,8 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ESTADOS_MEXICO } from '../negocios/dto/direccion.dto.js';
+import type { DetalleDomicilioDto } from './dto/detalle-domicilio.dto.js';
 import type { Configuracion } from '../configuracion.js';
 import { LimitePeticionesService } from './limite-peticiones.service.js';
 
@@ -18,6 +20,9 @@ export const URL_AUTOCOMPLETAR =
 // Solo texto e identificador opaco: sin tipos ni coordenadas (Servia_BE#96).
 export const MASCARA_DE_CAMPOS =
   'suggestions.placePrediction.text.text,suggestions.placePrediction.placeId';
+export const MASCARA_DETALLE = 'addressComponents';
+export const MENSAJE_SIN_DETALLE =
+  'No se pudo obtener el detalle. Completa la dirección a mano.';
 export const TIEMPO_LIMITE_MS = 5000;
 export const MAXIMO_SUGERENCIAS = 5;
 export const MENSAJE_SIN_SUGERENCIAS =
@@ -46,7 +51,7 @@ export class LugaresService {
       ?.apiKey?.trim();
     if (!this.llave) {
       this.logger.warn(
-        'Falta la variable GOOGLE_PLACES_API_KEY (ver .env.example): la API arranca, pero GET /lugares/autocompletar responderá 503.',
+        'Falta la variable GOOGLE_PLACES_API_KEY (ver .env.example): la API arranca, pero las rutas de lugares responderán 503.',
       );
     }
   }
@@ -99,6 +104,40 @@ export class LugaresService {
     return extraerSugerencias(datos);
   }
 
+  async detalle(
+    uid: string,
+    lugarId: string,
+    sesion: string,
+  ): Promise<DetalleDomicilioDto> {
+    this.limite.registrar(uid);
+    if (!this.llave) {
+      throw new ServiceUnavailableException(MENSAJE_SIN_DETALLE);
+    }
+    const url = new URL(
+      `https://places.googleapis.com/v1/places/${encodeURIComponent(lugarId)}`,
+    );
+    url.searchParams.set('sessionToken', sesion);
+    url.searchParams.set('languageCode', 'es');
+    try {
+      const respuesta = await this.http(url.toString(), {
+        method: 'GET',
+        headers: {
+          'X-Goog-Api-Key': this.llave,
+          'X-Goog-FieldMask': MASCARA_DETALLE,
+        },
+        signal: AbortSignal.timeout(TIEMPO_LIMITE_MS),
+      });
+      if (!respuesta.ok) {
+        throw new Error('Respuesta no disponible');
+      }
+      return extraerDomicilio(await respuesta.json());
+    } catch {
+      // No registrar errores externos: pueden contener la llave o la petición.
+      this.logger.error('Google Places Details no pudo obtener el domicilio.');
+      throw new ServiceUnavailableException(MENSAJE_SIN_DETALLE);
+    }
+  }
+
   private fallar(detalle: string): never {
     this.logger.error(`Google Places Autocomplete ${detalle}.`);
     throw new ServiceUnavailableException(MENSAJE_SIN_SUGERENCIAS);
@@ -132,4 +171,58 @@ export function extraerSugerencias(datos: unknown): SugerenciaDomicilio[] {
     }
   }
   return resultado;
+}
+
+// Se busca por tipo, independientemente del orden de los componentes. Ante tipos
+// repetidos se conserva el primer texto no vacío. No se infieren datos (D8, T13).
+export function extraerDomicilio(datos: unknown): DetalleDomicilioDto {
+  const componentes = (datos as { addressComponents?: unknown } | null)
+    ?.addressComponents;
+  const porTipo = new Map<string, string>();
+  if (Array.isArray(componentes)) {
+    for (const componente of componentes) {
+      const { longText, types } = (componente ?? {}) as {
+        longText?: unknown;
+        types?: unknown;
+      };
+      if (
+        typeof longText !== 'string' ||
+        !longText.trim() ||
+        !Array.isArray(types)
+      )
+        continue;
+      for (const tipo of types) {
+        if (typeof tipo === 'string' && !porTipo.has(tipo))
+          porTipo.set(tipo, longText.trim());
+      }
+    }
+  }
+  const obtener = (tipo: string) => porTipo.get(tipo) ?? '';
+  return {
+    calle: obtener('route'),
+    numeroExterior: obtener('street_number'),
+    colonia: obtener('sublocality_level_1') || obtener('neighborhood'),
+    codigoPostal: obtener('postal_code'),
+    municipio: obtener('locality') || obtener('administrative_area_level_2'),
+    estado: normalizarEstado(obtener('administrative_area_level_1')),
+  };
+}
+
+function normalizarEstado(valor: string): string {
+  const simplificar = (texto: string) =>
+    texto
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  const normalizado = simplificar(valor);
+  const alias: Record<string, string> = {
+    cdmx: 'Ciudad de México',
+    mexico: 'Estado de México',
+  };
+  return (
+    alias[normalizado] ??
+    ESTADOS_MEXICO.find((estado) => simplificar(estado) === normalizado) ??
+    ''
+  );
 }
