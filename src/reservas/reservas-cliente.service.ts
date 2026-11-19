@@ -128,7 +128,9 @@ export class ReservasClienteService {
       throw new NotFoundException('Reserva no encontrada.');
     }
 
-    const estado = estadoEfectivo(datos, new Date());
+    const ahora = new Date();
+    const estado = estadoEfectivo(datos, ahora);
+    const cancelacion = evaluarCancelacionCliente(datos, ahora);
     const negocioId =
       typeof datos.negocioId === 'string' ? datos.negocioId : '';
     const negocioSnapshot = negocioId
@@ -159,6 +161,8 @@ export class ReservasClienteService {
         typeof datos.observaciones === 'string' ? datos.observaciones : null,
       motivo:
         mostrarMotivo && typeof datos.motivo === 'string' ? datos.motivo : null,
+      cancelable: cancelacion.cancelable,
+      cancelableHasta: cancelacion.cancelableHasta,
     };
   }
 
