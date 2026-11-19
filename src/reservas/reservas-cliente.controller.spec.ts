@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { RequestMethod } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -7,6 +8,7 @@ import {
 } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import type { ListarReservasClienteDto } from './dto/listar-reservas-cliente.dto.js';
+import { RespuestaCancelacionClienteDto } from './dto/respuesta-cancelacion-cliente.dto.js';
 import type { ReservasClienteService } from './reservas-cliente.service.js';
 import { ReservasClienteController } from './reservas-cliente.controller.js';
 
@@ -129,5 +131,45 @@ describe('ReservasClienteController (Detalle MVP-20)', () => {
     } as unknown as ReservasClienteService);
     expect(await controlador.obtenerDetalle(cliente, 'r1')).toBe(resultado);
     expect(obtenerDetalle).toHaveBeenCalledExactlyOnceWith(cliente, 'r1');
+  });
+});
+
+describe('ReservasClienteController (Cancelar MVP-21)', () => {
+  it('C5: exige cliente, es PATCH mias/:id/cancelar y documenta los códigos', () => {
+    const metodo = metodoDe('cancelar');
+    const reflector = new Reflector();
+    expect(
+      reflector.getAllAndOverride(TIPO_CUENTA_REQUERIDO, [
+        ReservasClienteController,
+        metodo,
+      ]),
+    ).toBe('cliente');
+    expect(
+      reflector.getAllAndOverride(ES_PUBLICO, [
+        ReservasClienteController,
+        metodo,
+      ]),
+    ).toBeUndefined();
+    expect(Reflect.getMetadata('path', metodo)).toBe('mias/:id/cancelar');
+    expect(Reflect.getMetadata('method', metodo)).toBe(RequestMethod.PATCH);
+    const respuestas = Reflect.getMetadata('swagger/apiResponse', metodo);
+    for (const codigo of [200, 400, 401, 403, 404, 409]) {
+      expect(respuestas[codigo]).toBeDefined();
+    }
+    expect(respuestas[200].type).toBe(RespuestaCancelacionClienteDto);
+    const { description } = Reflect.getMetadata('swagger/apiOperation', metodo);
+    for (const texto of ['RN-45', 'RN-49', 'RN-50', 'RN-53', '24 horas']) {
+      expect(description).toContain(texto);
+    }
+  });
+
+  it('C1: delega el id y el usuario del token al servicio', async () => {
+    const resultado = { id: 'r1', estado: 'cancelada' };
+    const cancelar = vi.fn().mockResolvedValue(resultado);
+    const controlador = new ReservasClienteController({
+      cancelar,
+    } as unknown as ReservasClienteService);
+    expect(await controlador.cancelar(cliente, 'r1')).toBe(resultado);
+    expect(cancelar).toHaveBeenCalledWith(cliente, 'r1');
   });
 });
