@@ -7,6 +7,10 @@ export interface Configuracion {
     clientEmail?: string;
     privateKey?: string;
   };
+  // Llave de Google Places API (New) para autocompletar el domicilio (Servia_BE#61).
+  googlePlaces: {
+    apiKey?: string;
+  };
 }
 
 // Lee las variables de entorno (ver .env.example). Las de Firebase pueden faltar
@@ -25,5 +29,9 @@ export default (): Configuracion => ({
     // En el .env la llave va en una sola línea con "\n"; aquí se convierten en saltos reales.
     privateKey:
       process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n') || undefined,
+  },
+  // Puede faltar: la API arranca y solo GET /lugares/autocompletar responde 503.
+  googlePlaces: {
+    apiKey: process.env.GOOGLE_PLACES_API_KEY?.trim() || undefined,
   },
 });

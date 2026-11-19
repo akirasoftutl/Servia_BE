@@ -1,0 +1,125 @@
+import {
+  Inject,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Configuracion } from '../configuracion.js';
+import { LimitePeticionesService } from './limite-peticiones.service.js';
+
+// Cliente HTTP con la firma de fetch. Se inyecta para usar uno falso en las pruebas:
+// ninguna prueba debe llamar a Google.
+export const CLIENTE_HTTP_LUGARES = Symbol('CLIENTE_HTTP_LUGARES');
+export type ClienteHttp = typeof fetch;
+
+export const URL_AUTOCOMPLETAR =
+  'https://places.googleapis.com/v1/places:autocomplete';
+// Solo se pide el texto de cada predicción: Google no devuelve IDs, tipos ni coordenadas.
+export const MASCARA_DE_CAMPOS = 'suggestions.placePrediction.text.text';
+export const TIEMPO_LIMITE_MS = 5000;
+export const MAXIMO_SUGERENCIAS = 5;
+export const MENSAJE_SIN_SUGERENCIAS =
+  'No se pudieron obtener sugerencias. Escribe la dirección a mano.';
+
+export interface SugerenciaDomicilio {
+  texto: string;
+}
+
+// Sugiere domicilios de México con Google Places API (New) Autocomplete (Servia_BE#61).
+// La llave vive solo en la API, va en el header X-Goog-Api-Key y nunca se devuelve ni se
+// escribe en los logs. Cualquier fallo de Google o la falta de llave responde 503.
+@Injectable()
+export class LugaresService {
+  private readonly logger = new Logger(LugaresService.name);
+  private readonly llave?: string;
+
+  constructor(
+    config: ConfigService,
+    @Inject(CLIENTE_HTTP_LUGARES) private readonly http: ClienteHttp,
+    private readonly limite: LimitePeticionesService,
+  ) {
+    this.llave = config
+      .get<Configuracion['googlePlaces']>('googlePlaces')
+      ?.apiKey?.trim();
+    if (!this.llave) {
+      this.logger.warn(
+        'Falta la variable GOOGLE_PLACES_API_KEY (ver .env.example): la API arranca, pero GET /lugares/autocompletar responderá 503.',
+      );
+    }
+  }
+
+  async autocompletar(
+    uid: string,
+    q: string,
+    sesion: string,
+  ): Promise<SugerenciaDomicilio[]> {
+    this.limite.registrar(uid);
+    if (!this.llave) {
+      throw new ServiceUnavailableException(MENSAJE_SIN_SUGERENCIAS);
+    }
+
+    let respuesta: Response;
+    try {
+      respuesta = await this.http(URL_AUTOCOMPLETAR, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': this.llave,
+          'X-Goog-FieldMask': MASCARA_DE_CAMPOS,
+        },
+        body: JSON.stringify({
+          input: q,
+          includedRegionCodes: ['mx'],
+          languageCode: 'es',
+          sessionToken: sesion,
+        }),
+        signal: AbortSignal.timeout(TIEMPO_LIMITE_MS),
+      });
+    } catch (error) {
+      // Solo el tipo de error: el mensaje podría arrastrar datos de la petición.
+      return this.fallar(
+        `no respondió (${error instanceof Error ? error.name : 'error desconocido'})`,
+      );
+    }
+
+    if (!respuesta.ok) {
+      return this.fallar(`respondió con estado ${respuesta.status}`);
+    }
+
+    let datos: unknown;
+    try {
+      datos = await respuesta.json();
+    } catch {
+      return this.fallar('respondió con un JSON inválido');
+    }
+
+    return extraerSugerencias(datos);
+  }
+
+  private fallar(detalle: string): never {
+    this.logger.error(`Google Places Autocomplete ${detalle}.`);
+    throw new ServiceUnavailableException(MENSAJE_SIN_SUGERENCIAS);
+  }
+}
+
+// Toma solo el texto de cada predicción de lugar y descarta lo demás (máximo 5).
+export function extraerSugerencias(datos: unknown): SugerenciaDomicilio[] {
+  const sugerencias = (datos as { suggestions?: unknown } | null)?.suggestions;
+  if (!Array.isArray(sugerencias)) {
+    return [];
+  }
+  const resultado: SugerenciaDomicilio[] = [];
+  for (const sugerencia of sugerencias) {
+    const texto = (
+      sugerencia as { placePrediction?: { text?: { text?: unknown } } } | null
+    )?.placePrediction?.text?.text;
+    if (typeof texto === 'string' && texto.trim()) {
+      resultado.push({ texto: texto.trim() });
+    }
+    if (resultado.length === MAXIMO_SUGERENCIAS) {
+      break;
+    }
+  }
+  return resultado;
+}

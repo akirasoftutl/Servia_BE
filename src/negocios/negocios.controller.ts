@@ -49,6 +49,7 @@ import {
 } from './dto/respuesta-disponibilidad.dto.js';
 import { RespuestaHorarioDto } from './dto/respuesta-horario.dto.js';
 import { RespuestaPerfilDto } from './dto/respuesta-perfil.dto.js';
+import { RespuestaResumenNegocioDto } from './dto/respuesta-resumen-negocio.dto.js';
 import { RespuestaServicioCreadoDto } from './dto/respuesta-servicio-creado.dto.js';
 import { RespuestaServicioDto } from './dto/respuesta-servicio.dto.js';
 import { RespuestaNegocioPublicoDto } from './dto/respuesta-negocio-publico.dto.js';
@@ -64,6 +65,7 @@ import { RespuestaBloqueoDto } from './dto/respuesta-bloqueo.dto.js';
 import { RespuestaConflictoBloqueoDto } from './dto/respuesta-conflicto-bloqueo.dto.js';
 import { RespuestaConflictoHorarioDto } from './dto/respuesta-conflicto-horario.dto.js';
 import { NegociosService } from './negocios.service.js';
+import { ResumenNegocioService } from './resumen-negocio.service.js';
 
 @ApiTags('negocios')
 @ApiBearerAuth()
@@ -73,6 +75,7 @@ export class NegociosController {
   constructor(
     private readonly negociosService: NegociosService,
     private readonly disponibilidadService: DisponibilidadService,
+    private readonly resumenNegocioService: ResumenNegocioService,
   ) {}
 
   @Get('mio')
@@ -95,6 +98,28 @@ export class NegociosController {
     @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<RespuestaPerfilDto> {
     return this.negociosService.obtenerPerfilMio(usuario);
+  }
+
+  @Get('mio/resumen')
+  @ApiOperation({
+    summary: 'Consultar el resumen de actividad del negocio propio',
+    description:
+      'Devuelve en una sola llamada las solicitudes pendientes vigentes, las reservas de hoy y de los próximos 7 días, los servicios publicados, los clientes atendidos y las próximas 5 reservas confirmadas. Usa la hora del negocio (America/Mexico_City por omisión) y conteos agregados; solo incluye datos del negocio del token (RN-46, RN-48, RN-51).',
+  })
+  @ApiOkResponse({
+    description: 'Resumen de actividad obtenido exitosamente.',
+    type: RespuestaResumenNegocioDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  async obtenerResumenMio(
+    @UsuarioActual() usuario?: UsuarioAutenticado,
+  ): Promise<RespuestaResumenNegocioDto> {
+    return this.resumenNegocioService.obtener(usuario);
   }
 
   @Put('mio')
