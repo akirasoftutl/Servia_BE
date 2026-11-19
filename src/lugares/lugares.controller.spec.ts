@@ -43,7 +43,7 @@ describe('LugaresController (Servia_BE#61)', () => {
   });
 
   it('pasa el uid del negocio, q y sesion al servicio', async () => {
-    const sugerencias = [{ texto: 'Calle 1' }];
+    const sugerencias = [{ texto: 'Calle 1', lugarId: 'abc' }];
     const autocompletar = vi.fn().mockResolvedValue(sugerencias);
     const controlador = new LugaresController({
       autocompletar,

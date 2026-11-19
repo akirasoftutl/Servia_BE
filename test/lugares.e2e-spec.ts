@@ -133,7 +133,7 @@ describe('Autocompletar el domicilio por HTTP con un cliente falso (Servia_BE#61
     else process.env.GOOGLE_PLACES_API_KEY = llaveOriginal;
   });
 
-  it('una cuenta de negocio recibe hasta 5 sugerencias solo con texto', async () => {
+  it('una cuenta de negocio recibe hasta 5 sugerencias con texto e identificador opaco', async () => {
     const respuesta = await request(app.getHttpServer())
       .get(RUTA)
       .query({ q: '  Blvd López Mateos León  ', sesion: 'sesion-e2e' })
@@ -143,6 +143,7 @@ describe('Autocompletar el domicilio por HTTP con un cliente falso (Servia_BE#61
     expect(respuesta.body).toEqual(
       [1, 2, 3, 4, 5].map((n) => ({
         texto: `Blvd. López Mateos ${n}, León, Gto., México`,
+        lugarId: 'abc',
       })),
     );
     expect(JSON.stringify(respuesta.body)).not.toContain(LLAVE);

@@ -79,7 +79,9 @@ describe('LugaresService (Servia_BE#61)', () => {
       'X-Goog-Api-Key': LLAVE,
       'X-Goog-FieldMask': MASCARA_DE_CAMPOS,
     });
-    expect(MASCARA_DE_CAMPOS).toBe('suggestions.placePrediction.text.text');
+    expect(MASCARA_DE_CAMPOS).toBe(
+      'suggestions.placePrediction.text.text,suggestions.placePrediction.placeId',
+    );
     expect(JSON.parse(init?.body as string)).toEqual({
       input: 'Blvd López Mateos',
       includedRegionCodes: ['mx'],
@@ -89,7 +91,7 @@ describe('LugaresService (Servia_BE#61)', () => {
     expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it('devuelve como máximo 5 sugerencias y solo su texto', async () => {
+  it('devuelve como máximo 5 sugerencias y texto e identificador opaco', async () => {
     const http = vi.fn<ClienteHttp>().mockResolvedValue(
       respuestaJson({
         suggestions: [1, 2, 3, 4, 5, 6, 7].map((n) =>
@@ -102,10 +104,11 @@ describe('LugaresService (Servia_BE#61)', () => {
     expect(sugerencias).toEqual(
       [1, 2, 3, 4, 5].map((n) => ({
         texto: `Calle ${n}, León, Gto., México`,
+        lugarId: 'abc',
       })),
     );
     for (const sugerencia of sugerencias) {
-      expect(Object.keys(sugerencia)).toEqual(['texto']);
+      expect(Object.keys(sugerencia)).toEqual(['texto', 'lugarId']);
     }
   });
 
@@ -123,7 +126,7 @@ describe('LugaresService (Servia_BE#61)', () => {
       }),
     );
     expect(await crear(http).autocompletar('n1', 'Av.', 's')).toEqual([
-      { texto: 'Av. Siempre Viva 742' },
+      { texto: 'Av. Siempre Viva 742', lugarId: 'abc' },
     ]);
   });
 

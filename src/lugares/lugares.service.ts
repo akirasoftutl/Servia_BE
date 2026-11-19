@@ -15,8 +15,9 @@ export type ClienteHttp = typeof fetch;
 
 export const URL_AUTOCOMPLETAR =
   'https://places.googleapis.com/v1/places:autocomplete';
-// Solo se pide el texto de cada predicción: Google no devuelve IDs, tipos ni coordenadas.
-export const MASCARA_DE_CAMPOS = 'suggestions.placePrediction.text.text';
+// Solo texto e identificador opaco: sin tipos ni coordenadas (Servia_BE#96).
+export const MASCARA_DE_CAMPOS =
+  'suggestions.placePrediction.text.text,suggestions.placePrediction.placeId';
 export const TIEMPO_LIMITE_MS = 5000;
 export const MAXIMO_SUGERENCIAS = 5;
 export const MENSAJE_SIN_SUGERENCIAS =
@@ -24,6 +25,7 @@ export const MENSAJE_SIN_SUGERENCIAS =
 
 export interface SugerenciaDomicilio {
   texto: string;
+  lugarId: string;
 }
 
 // Sugiere domicilios de México con Google Places API (New) Autocomplete (Servia_BE#61).
@@ -103,7 +105,7 @@ export class LugaresService {
   }
 }
 
-// Toma solo el texto de cada predicción de lugar y descarta lo demás (máximo 5).
+// Toma texto e identificador opaco y descarta lo demás (máximo 5).
 export function extraerSugerencias(datos: unknown): SugerenciaDomicilio[] {
   const sugerencias = (datos as { suggestions?: unknown } | null)?.suggestions;
   if (!Array.isArray(sugerencias)) {
@@ -114,8 +116,16 @@ export function extraerSugerencias(datos: unknown): SugerenciaDomicilio[] {
     const texto = (
       sugerencia as { placePrediction?: { text?: { text?: unknown } } } | null
     )?.placePrediction?.text?.text;
-    if (typeof texto === 'string' && texto.trim()) {
-      resultado.push({ texto: texto.trim() });
+    const lugarId = (
+      sugerencia as { placePrediction?: { placeId?: unknown } } | null
+    )?.placePrediction?.placeId;
+    if (
+      typeof texto === 'string' &&
+      texto.trim() &&
+      typeof lugarId === 'string' &&
+      lugarId.trim()
+    ) {
+      resultado.push({ texto: texto.trim(), lugarId: lugarId.trim() });
     }
     if (resultado.length === MAXIMO_SUGERENCIAS) {
       break;

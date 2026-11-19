@@ -27,7 +27,7 @@ export class LugaresController {
   @ApiOperation({
     summary: 'Sugerir domicilios mientras el negocio escribe (Servia_BE#61)',
     description:
-      'Consulta Google Places API (New) Autocomplete con resultados solo de México (mx) y en español, y devuelve hasta 5 sugerencias en texto. La dirección se sigue guardando como texto (D8): no se devuelven IDs, tipos ni coordenadas de Google. Costo: cada petición se manda a Google y puede cobrarse por separado aunque lleve el token de sesión, porque no se pide el detalle del lugar; por eso hay un límite de 30 peticiones por minuto por negocio. La llave de Google vive solo en la API.',
+      'Consulta Google Places API (New) Autocomplete con resultados solo de México (mx) y en español, y devuelve hasta 5 sugerencias con texto y lugarId opaco. La dirección se sigue guardando como texto (D8): no se devuelven tipos ni coordenadas de Google. Costo: el mismo token de sesión se reutiliza al pedir el detalle del lugar. Hay un límite compartido de 30 peticiones por minuto por negocio. La llave de Google vive solo en la API.',
   })
   @ApiOkResponse({
     description: 'Hasta 5 sugerencias de domicilio en texto.',
