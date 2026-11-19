@@ -647,6 +647,7 @@ firestore.indexes.json
 | `reservas` | `clienteUid ASC`, `inicio DESC` | Reservas del cliente |
 | `reservas` | `negocioId ASC`, `estado ASC`, `inicio ASC` | Reservas del negocio por estado |
 | `reservas` | `estado ASC`, `venceEn ASC` | Pendientes vencidas |
+| `reservas` | `negocioId ASC`, `estado ASC`, `venceEn ASC` | Pendientes vigentes del negocio (resumen) |
 | `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
 | `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
 | `negocios` | `visible ASC`, `categoriaId ASC`, `nombre ASC` | Lista filtrada por categoría |

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -8,6 +8,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -15,6 +16,7 @@ import { SoloCliente, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { CrearReservaDto } from './dto/crear-reserva.dto.js';
 import { ListarReservasClienteDto } from './dto/listar-reservas-cliente.dto.js';
+import { RespuestaDetalleReservaClienteDto } from './dto/respuesta-detalle-reserva-cliente.dto.js';
 import { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
 import { RespuestaReservasClienteDto } from './dto/respuesta-reserva-cliente.dto.js';
 import { ReservasClienteService } from './reservas-cliente.service.js';
@@ -52,6 +54,33 @@ export class ReservasClienteController {
     @Query() filtro: ListarReservasClienteDto,
   ): Promise<RespuestaReservasClienteDto> {
     return this.reservasClienteService.listar(usuario, filtro);
+  }
+
+  @Get('mias/:id')
+  @SoloCliente()
+  @ApiOperation({
+    summary: 'Ver el detalle de una reserva propia (MVP-20)',
+    description:
+      'Solo permite consultar reservas del cliente del token (RN-45). Devuelve la copia guardada del servicio, fechas en UTC y datos de contacto del negocio; si el negocio ya no existe, sus textos vienen vacíos. Una Pendiente vencida se devuelve como rechazada_vencimiento (RN-58, D5). El motivo solo se muestra para Rechazada o Cancelada por el negocio; en cualquier otro caso es null.',
+  })
+  @ApiParam({ name: 'id', description: 'Id de la reserva, sin diagonales.' })
+  @ApiOkResponse({
+    description: 'Detalle de la reserva del cliente.',
+    type: RespuestaDetalleReservaClienteDto,
+  })
+  @ApiBadRequestResponse({ description: 'La reserva no es válida.' })
+  @ApiUnauthorizedResponse({
+    description: 'Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: 'La cuenta autenticada no es de tipo cliente (RN-09).',
+  })
+  @ApiNotFoundResponse({ description: 'Reserva no encontrada.' })
+  async obtenerDetalle(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+  ): Promise<RespuestaDetalleReservaClienteDto> {
+    return this.reservasClienteService.obtenerDetalle(usuario, id);
   }
 
   @Post()

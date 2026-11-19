@@ -12,6 +12,7 @@ import type { DisponibilidadService } from './disponibilidad.service.js';
 import { DisponibilidadQueryDto } from './dto/disponibilidad-query.dto.js';
 import { NegociosController } from './negocios.controller.js';
 import type { NegociosService } from './negocios.service.js';
+import type { ResumenNegocioService } from './resumen-negocio.service.js';
 
 function metodoConsultarDisponibilidad(): () => void {
   return Object.getOwnPropertyDescriptor(
@@ -70,9 +71,11 @@ describe('MVP-17 disponibilidad en NegociosController', () => {
   it('delega la consulta al servicio de disponibilidad', async () => {
     const resultado = [{ fecha: '2026-11-05', disponible: true }];
     const consultar = vi.fn().mockResolvedValue(resultado);
-    const controlador = new NegociosController({} as NegociosService, {
-      consultar,
-    } as unknown as DisponibilidadService);
+    const controlador = new NegociosController(
+      {} as NegociosService,
+      { consultar } as unknown as DisponibilidadService,
+      {} as ResumenNegocioService,
+    );
 
     expect(
       await controlador.consultarDisponibilidad('negocio-1', 'servicio-1', {
@@ -88,9 +91,11 @@ describe('MVP-17 disponibilidad en NegociosController', () => {
 
   it('acepta la consulta sin fecha y delega fecha undefined', async () => {
     const consultar = vi.fn().mockResolvedValue([]);
-    const controlador = new NegociosController({} as NegociosService, {
-      consultar,
-    } as unknown as DisponibilidadService);
+    const controlador = new NegociosController(
+      {} as NegociosService,
+      { consultar } as unknown as DisponibilidadService,
+      {} as ResumenNegocioService,
+    );
 
     await controlador.consultarDisponibilidad('negocio-1', 'servicio-1', {});
 
