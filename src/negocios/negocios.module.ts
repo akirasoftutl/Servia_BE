@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { EstadisticasNegocioController } from './estadisticas-negocio.controller.js';
+import { EstadisticasNegocioService } from './estadisticas-negocio.service.js';
 import { CategoriasController } from './categorias.controller.js';
 import { DisponibilidadService } from './disponibilidad.service.js';
 import { NegociosController } from './negocios.controller.js';
@@ -10,6 +12,7 @@ import { ResumenNegocioService } from './resumen-negocio.service.js';
 // Perfil del negocio (MVP-06), servicios, horario, bloqueos y disponibilidad.
 @Module({
   controllers: [
+    EstadisticasNegocioController,
     NegociosController,
     CategoriasController,
     NegociosPublicosController,
@@ -18,6 +21,7 @@ import { ResumenNegocioService } from './resumen-negocio.service.js';
     NegociosService,
     NegociosPublicosService,
     DisponibilidadService,
+    EstadisticasNegocioService,
     ResumenNegocioService,
   ],
   exports: [NegociosService, DisponibilidadService],
