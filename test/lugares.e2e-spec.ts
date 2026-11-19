@@ -7,6 +7,7 @@ import { exceptionFactoryValidacion } from '../src/comun/validacion/validacion.j
 import {
   CLIENTE_HTTP_LUGARES,
   type ClienteHttp,
+  MENSAJE_SIN_DETALLE,
   MENSAJE_SIN_SUGERENCIAS,
 } from '../src/lugares/lugares.service.js';
 
@@ -205,5 +206,140 @@ describe('Autocompletar el domicilio por HTTP con un cliente falso (Servia_BE#61
     expect(clienteHttp).toHaveBeenCalledTimes(30);
 
     await pedir('negocio:otro').expect(200);
+  });
+});
+
+describe('Detalle del domicilio por HTTP (Servia_BE#96)', () => {
+  const RUTA_DETALLE = '/lugares/detalle';
+  const llaveOriginal = process.env.GOOGLE_PLACES_API_KEY;
+  const clienteHttp = vi.fn<ClienteHttp>();
+  let app: INestApplication;
+  let appSinLlave: INestApplication;
+
+  const respuestaGoogle = () =>
+    new Response(
+      JSON.stringify({
+        addressComponents: [
+          { longText: 'Blvd. Adolfo López Mateos', types: ['route'] },
+          { longText: '123', types: ['street_number'] },
+          { longText: 'Centro', types: ['sublocality_level_1', 'political'] },
+          { longText: '37000', types: ['postal_code'] },
+          { longText: 'León', types: ['locality', 'political'] },
+          { longText: 'CDMX', types: ['administrative_area_level_1'] },
+        ],
+        location: { latitude: 21.1, longitude: -101.6 },
+      }),
+      { status: 200 },
+    );
+  const pedir = (query: Record<string, string>, token = 'negocio') =>
+    request(app.getHttpServer())
+      .get(RUTA_DETALLE)
+      .query(query)
+      .set('Authorization', `Bearer ${token}`);
+
+  beforeAll(async () => {
+    delete process.env.GOOGLE_PLACES_API_KEY;
+    appSinLlave = await crearApp();
+    process.env.GOOGLE_PLACES_API_KEY = LLAVE;
+    app = await crearApp(clienteHttp);
+  });
+  beforeEach(() => {
+    clienteHttp.mockReset();
+    clienteHttp.mockImplementation(async () => respuestaGoogle());
+  });
+  afterAll(async () => {
+    await app.close();
+    await appSinLlave.close();
+    if (llaveOriginal === undefined) delete process.env.GOOGLE_PLACES_API_KEY;
+    else process.env.GOOGLE_PLACES_API_KEY = llaveOriginal;
+  });
+
+  it('C1 una cuenta de negocio recibe los seis campos separados, sin datos crudos ni llave', async () => {
+    const respuesta = await pedir({
+      lugarId: 'ChIJ_abc',
+      sesion: 'sesion-e2e',
+    });
+    expect(respuesta.status).toBe(200);
+    expect(respuesta.body).toEqual({
+      calle: 'Blvd. Adolfo López Mateos',
+      numeroExterior: '123',
+      colonia: 'Centro',
+      codigoPostal: '37000',
+      municipio: 'León',
+      estado: 'Ciudad de México',
+    });
+    expect(JSON.stringify(respuesta.body)).not.toContain(LLAVE);
+    const [destino, opciones] = clienteHttp.mock.calls[0];
+    const url = new URL(destino as string);
+    expect(url.pathname).toBe('/v1/places/ChIJ_abc');
+    expect(url.searchParams.get('sessionToken')).toBe('sesion-e2e');
+    expect(opciones?.headers).toMatchObject({
+      'X-Goog-FieldMask': 'addressComponents',
+    });
+    expect(conexionExterna).not.toHaveBeenCalled();
+  });
+
+  it('C4 responde 401 sin token y 403 a una cuenta de cliente, sin llamar a Google', async () => {
+    await request(app.getHttpServer())
+      .get(RUTA_DETALLE)
+      .query({ lugarId: 'abc', sesion: 's' })
+      .expect(401);
+    await pedir({ lugarId: 'abc', sesion: 's' }, 'cliente').expect(403);
+    expect(clienteHttp).not.toHaveBeenCalled();
+  });
+
+  for (const [caso, query, campo] of [
+    ['sin lugarId', { sesion: 's' }, 'lugarId'],
+    [
+      'lugarId de 301 caracteres',
+      { lugarId: 'a'.repeat(301), sesion: 's' },
+      'lugarId',
+    ],
+    ['lugarId solo espacios', { lugarId: '   ', sesion: 's' }, 'lugarId'],
+    ['sin sesion', { lugarId: 'abc' }, 'sesion'],
+    ['sesion con +', { lugarId: 'abc', sesion: 'a+b' }, 'sesion'],
+  ] as const) {
+    it(`C4 responde 400 con ${caso} sin llamar a Google`, async () => {
+      const respuesta = await pedir(query).expect(400);
+      expect(respuesta.body.camposConError).toEqual([campo]);
+      expect(clienteHttp).not.toHaveBeenCalled();
+    });
+  }
+
+  it('C5 responde 503 en español si Google falla, sin exponer la llave', async () => {
+    clienteHttp.mockResolvedValue(new Response(LLAVE, { status: 404 }));
+    const respuesta = await pedir({ lugarId: 'inventado', sesion: 's' }).expect(
+      503,
+    );
+    expect(respuesta.body.message).toBe(MENSAJE_SIN_DETALLE);
+    expect(JSON.stringify(respuesta.body)).not.toContain(LLAVE);
+  });
+
+  it('C5 responde 503 sin llave y el resto de la API sigue funcionando', async () => {
+    const respuesta = await request(appSinLlave.getHttpServer())
+      .get(RUTA_DETALLE)
+      .query({ lugarId: 'abc', sesion: 's' })
+      .set('Authorization', 'Bearer negocio')
+      .expect(503);
+    expect(respuesta.body.message).toBe(MENSAJE_SIN_DETALLE);
+    await request(appSinLlave.getHttpServer()).get('/salud').expect(200);
+  });
+
+  it('C5 responde 429 en la petición 31 del minuto compartida con el autocompletar', async () => {
+    const autocompletar = (token: string) =>
+      request(app.getHttpServer())
+        .get(RUTA)
+        .query({ q: 'abc', sesion: 's' })
+        .set('Authorization', `Bearer ${token}`);
+    for (let i = 0; i < 15; i++) {
+      await autocompletar('negocio:mixto').expect(200);
+      await pedir({ lugarId: 'abc', sesion: 's' }, 'negocio:mixto').expect(200);
+    }
+    const excedida = await pedir(
+      { lugarId: 'abc', sesion: 's' },
+      'negocio:mixto',
+    ).expect(429);
+    expect(excedida.body.message).toMatch(/Espera un minuto/);
+    await pedir({ lugarId: 'abc', sesion: 's' }, 'negocio:otro').expect(200);
   });
 });
