@@ -368,6 +368,41 @@ describe('ResumenNegocioService (T14, BE#89)', () => {
   });
 
   describe('C3: hora de México', () => {
+    describe.each([
+      {
+        caso: 'zona explícita',
+        negocio: { zonaHoraria: 'America/Mexico_City' },
+      },
+      { caso: 'zona por omisión', negocio: {} },
+    ])('a las 23:30 de México con $caso', ({ negocio }) => {
+      it.each([
+        {
+          caso: 'incluye el 19/11 a las 14:00',
+          inicio: '2026-11-19T20:00:00.000Z',
+          hoy: 1,
+        },
+        {
+          caso: 'excluye el 20/11 a las 00:30',
+          inicio: '2026-11-20T06:30:00.000Z',
+          hoy: 0,
+        },
+      ])('$caso', async ({ inicio, hoy }) => {
+        // En UTC ya es 20/11, pero en México sigue siendo 19/11.
+        vi.setSystemTime(new Date('2026-11-20T05:30:00.000Z'));
+        const { servicio } = preparar({
+          negocios: { n1: negocio },
+          reservas: [
+            reserva('completada', {
+              estado: 'completada',
+              inicio: new Date(inicio),
+            }),
+          ],
+        });
+
+        expect((await servicio.obtener(n1)).hoy).toBe(hoy);
+      });
+    });
+
     it('una reserva a las 23:30 de hoy (05:30Z de mañana) cuenta hoy', async () => {
       const { servicio } = preparar({
         reservas: [
