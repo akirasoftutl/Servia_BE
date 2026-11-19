@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -15,6 +16,8 @@ import type {
 } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import { leerDireccion } from '../negocios/direccion.util.js';
+import type { RespuestaDetalleReservaClienteDto } from './dto/respuesta-detalle-reserva-cliente.dto.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
 import type { CrearReservaDto } from './dto/crear-reserva.dto.js';
 import type {
@@ -60,6 +63,64 @@ export class ReservasClienteService {
     private readonly firebase: FirebaseService,
     private readonly disponibilidad: DisponibilidadService,
   ) {}
+
+  /** Detalle propio (RN-45), con vencimiento efectivo al leer (RN-58, D5). */
+  async obtenerDetalle(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<RespuestaDetalleReservaClienteDto> {
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const snapshot = await db.collection('reservas').doc(id).get();
+    if (!snapshot.exists) {
+      throw new NotFoundException('Reserva no encontrada.');
+    }
+    const datos = snapshot.data() ?? {};
+    // RN-45: no revelar si una reserva de otro cliente existe.
+    if (datos.clienteUid !== clienteUid) {
+      throw new NotFoundException('Reserva no encontrada.');
+    }
+
+    const estado = estadoEfectivo(datos, new Date());
+    const negocioId =
+      typeof datos.negocioId === 'string' ? datos.negocioId : '';
+    const negocioSnapshot = negocioId
+      ? await db.collection('negocios').doc(negocioId).get()
+      : null;
+    const negocio = negocioSnapshot?.exists
+      ? (negocioSnapshot.data() ?? {})
+      : {};
+    const mostrarMotivo =
+      estado === 'rechazada' ||
+      (estado === 'cancelada' && datos.canceladaPor === 'negocio');
+
+    return {
+      id: snapshot.id,
+      folio: typeof datos.folio === 'string' ? datos.folio : '',
+      estado,
+      inicio: fechaAUtc(datos.inicio)?.toISOString() ?? '',
+      fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+      venceEn: fechaAUtc(datos.venceEn)?.toISOString() ?? null,
+      servicio: servicioDe(datos.servicio),
+      negocio: {
+        id: negocioId,
+        nombre: typeof negocio.nombre === 'string' ? negocio.nombre : '',
+        direccionTexto: leerDireccion(negocio).direccionTexto,
+        telefono: typeof negocio.telefono === 'string' ? negocio.telefono : '',
+      },
+      observaciones:
+        typeof datos.observaciones === 'string' ? datos.observaciones : null,
+      motivo:
+        mostrarMotivo && typeof datos.motivo === 'string' ? datos.motivo : null,
+    };
+  }
 
   /**
    * Reservas del cliente autenticado para la pantalla «Mis reservas».
