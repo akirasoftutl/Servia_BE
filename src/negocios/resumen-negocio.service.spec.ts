@@ -347,6 +347,26 @@ describe('ResumenNegocioService (T14, BE#89)', () => {
       });
     });
 
+    it('proximas conserva la cita con clienteNombre vacío si el cliente no existe en usuarios', async () => {
+      const { servicio } = preparar({
+        reservas: [reserva('sin-cliente', { clienteUid: 'ausente' })],
+        usuarios: {},
+      });
+
+      await expect(servicio.obtener(n1)).resolves.toMatchObject({
+        proximas: [
+          {
+            id: 'sin-cliente',
+            folio: 'SRV-SIN-CLIENTE',
+            clienteNombre: '',
+            servicioNombre: 'Corte de cabello',
+            inicio: '2026-11-19T20:00:00.000Z',
+            fin: '2026-11-19T21:00:00.000Z',
+          },
+        ],
+      });
+    });
+
     it('generadoEn es el momento del cálculo en ISO 8601 UTC', async () => {
       const { servicio } = preparar();
       expect((await servicio.obtener(n1)).generadoEn).toBe(
