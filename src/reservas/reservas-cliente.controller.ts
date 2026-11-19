@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -16,6 +24,7 @@ import { SoloCliente, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { CrearReservaDto } from './dto/crear-reserva.dto.js';
 import { ListarReservasClienteDto } from './dto/listar-reservas-cliente.dto.js';
+import { RespuestaCancelacionClienteDto } from './dto/respuesta-cancelacion-cliente.dto.js';
 import { RespuestaDetalleReservaClienteDto } from './dto/respuesta-detalle-reserva-cliente.dto.js';
 import { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
 import { RespuestaReservasClienteDto } from './dto/respuesta-reserva-cliente.dto.js';
@@ -81,6 +90,39 @@ export class ReservasClienteController {
     @Param('id') id: string,
   ): Promise<RespuestaDetalleReservaClienteDto> {
     return this.reservasClienteService.obtenerDetalle(usuario, id);
+  }
+
+  @Patch('mias/:id/cancelar')
+  @SoloCliente()
+  @ApiOperation({
+    summary: 'Cancelar una reserva propia (MVP-21)',
+    description:
+      'Sin cuerpo. Solo cancela reservas del cliente del token (RN-45). Una Pendiente cuya cita no ha empezado se retira (RN-49); una Confirmada se cancela hasta 24 horas antes de la cita, con el borde de 24 horas exactas incluido (RN-50). Una cita que ya empezó no se cancela. Cancelada, Rechazada, Rechazada por vencimiento (también la Pendiente vencida, RN-58) y Completada responden 409 (RN-53). Guarda estado, canceladaPor=cliente, canceladaEn y actualizadaEn, sin motivo; el horario queda libre en la disponibilidad (RN-41, D2).',
+  })
+  @ApiParam({ name: 'id', description: 'Id de la reserva, sin diagonales.' })
+  @ApiOkResponse({
+    description: 'Reserva cancelada.',
+    type: RespuestaCancelacionClienteDto,
+  })
+  @ApiBadRequestResponse({ description: '400: La reserva no es válida.' })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo cliente (RN-09).',
+  })
+  @ApiNotFoundResponse({
+    description: '404: La reserva no existe o es de otro cliente (RN-45).',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: La reserva ya no se puede cancelar por su estado, porque la cita ya pasó o por faltar menos de 24 horas (RN-50, RN-53).',
+  })
+  async cancelar(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+  ): Promise<RespuestaCancelacionClienteDto> {
+    return this.reservasClienteService.cancelar(usuario, id);
   }
 
   @Post()

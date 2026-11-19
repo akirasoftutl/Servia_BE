@@ -93,6 +93,8 @@ describe('ReservasClienteService.obtenerDetalle (MVP-20)', () => {
         },
         observaciones: 'Con tijera',
         motivo: null,
+        cancelable: true,
+        cancelableHasta: INICIO.toISOString(),
       });
       expect(db.lecturas).toEqual(['reservas/r1', 'negocios/n1']);
     },
@@ -207,4 +209,97 @@ describe('ReservasClienteService.obtenerDetalle (MVP-20)', () => {
     ).rejects.toMatchObject({ status: 401 });
     expect(db.lecturas).toEqual([]);
   });
+});
+
+describe('ReservasClienteService.obtenerDetalle: cancelable (MVP-21 C6)', () => {
+  const hora = 3600000;
+  const casos: Array<{
+    nombre: string;
+    cambios: Record<string, unknown>;
+    ahora?: Date;
+    cancelable: boolean;
+    hasta: string | null;
+  }> = [
+    {
+      nombre: 'Pendiente vigente',
+      cambios: {},
+      cancelable: true,
+      hasta: INICIO.toISOString(),
+    },
+    {
+      nombre: 'Pendiente vencida',
+      cambios: { venceEn: AHORA },
+      cancelable: false,
+      hasta: null,
+    },
+    {
+      nombre: 'Confirmada con más de 24 h',
+      cambios: { estado: 'confirmada' },
+      cancelable: true,
+      hasta: new Date(INICIO.getTime() - 24 * hora).toISOString(),
+    },
+    {
+      nombre: 'Confirmada a 24 h exactas',
+      cambios: {
+        estado: 'confirmada',
+        inicio: new Date(AHORA.getTime() + 24 * hora),
+      },
+      cancelable: true,
+      hasta: AHORA.toISOString(),
+    },
+    {
+      nombre: 'Confirmada a 24 h menos 1 ms',
+      cambios: {
+        estado: 'confirmada',
+        inicio: new Date(AHORA.getTime() + 24 * hora - 1),
+      },
+      cancelable: false,
+      hasta: new Date(AHORA.getTime() - 1).toISOString(),
+    },
+    {
+      nombre: 'Confirmada con la cita ya pasada',
+      cambios: {
+        estado: 'confirmada',
+        inicio: new Date(AHORA.getTime() - hora),
+      },
+      cancelable: false,
+      hasta: new Date(AHORA.getTime() - 25 * hora).toISOString(),
+    },
+    {
+      nombre: 'Confirmada entre 18:00 y 23:59 de México (UTC ya es otro día)',
+      ahora: new Date('2026-11-10T04:30:00.000Z'),
+      cambios: {
+        estado: 'confirmada',
+        inicio: new Date('2026-11-11T04:30:00.000Z'),
+      },
+      cancelable: true,
+      hasta: '2026-11-10T04:30:00.000Z',
+    },
+    ...['cancelada', 'rechazada', 'completada'].map((estado) => ({
+      nombre: `Estado ${estado}`,
+      cambios: { estado },
+      cancelable: false,
+      hasta: null,
+    })),
+  ];
+
+  it.each(casos)(
+    'el detalle y el PATCH coinciden: $nombre',
+    async ({ cambios, ahora, cancelable, hasta }) => {
+      vi.setSystemTime(ahora ?? AHORA);
+      const { servicio } = preparar(cambios);
+      const detalle = await servicio.obtenerDetalle(CLIENTE, 'r1');
+      expect(detalle.cancelable).toBe(cancelable);
+      expect(detalle.cancelableHasta).toBe(hasta);
+      const cancelacion = servicio.cancelar(CLIENTE, 'r1');
+      if (cancelable) {
+        await expect(cancelacion).resolves.toHaveProperty(
+          'estado',
+          'cancelada',
+        );
+      } else {
+        await expect(cancelacion).rejects.toMatchObject({ status: 409 });
+      }
+    },
+  );
 });

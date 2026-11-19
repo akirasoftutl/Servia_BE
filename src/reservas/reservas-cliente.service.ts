@@ -19,6 +19,7 @@ import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { leerDireccion } from '../negocios/direccion.util.js';
 import type { RespuestaDetalleReservaClienteDto } from './dto/respuesta-detalle-reserva-cliente.dto.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import { evaluarCancelacionCliente } from './cancelacion-cliente.util.js';
 import type { CrearReservaDto } from './dto/crear-reserva.dto.js';
 import type {
   ListarReservasClienteDto,
@@ -64,6 +65,45 @@ export class ReservasClienteService {
     private readonly disponibilidad: DisponibilidadService,
   ) {}
 
+  /** RN-45/RN-49/RN-50: releer y cambiar el estado en la misma transacción. */
+  async cancelar(usuario: UsuarioAutenticado | undefined, id: string) {
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+    const db = this.firebase.firestore();
+    const ref = db.collection('reservas').doc(id);
+    return db.runTransaction(async (tx) => {
+      const snapshot = await tx.get(ref);
+      const datos = snapshot.data() ?? {};
+      // RN-45: misma respuesta para inexistente y ajena, antes de evaluar reglas.
+      if (!snapshot.exists || datos.clienteUid !== clienteUid) {
+        throw new NotFoundException('La reserva no existe.');
+      }
+      const ahora = new Date();
+      const evaluacion = evaluarCancelacionCliente(datos, ahora);
+      if (!evaluacion.cancelable) {
+        throw new ConflictException(evaluacion.mensaje!);
+      }
+      tx.update(ref, {
+        estado: 'cancelada',
+        canceladaPor: 'cliente',
+        canceladaEn: ahora,
+        actualizadaEn: ahora,
+      });
+      return {
+        id,
+        folio: typeof datos.folio === 'string' ? datos.folio : '',
+        estado: 'cancelada' as const,
+        canceladaPor: 'cliente' as const,
+        canceladaEn: ahora.toISOString(),
+      };
+    });
+  }
+
   /** Detalle propio (RN-45), con vencimiento efectivo al leer (RN-58, D5). */
   async obtenerDetalle(
     usuario: UsuarioAutenticado | undefined,
@@ -88,7 +128,9 @@ export class ReservasClienteService {
       throw new NotFoundException('Reserva no encontrada.');
     }
 
-    const estado = estadoEfectivo(datos, new Date());
+    const ahora = new Date();
+    const estado = estadoEfectivo(datos, ahora);
+    const cancelacion = evaluarCancelacionCliente(datos, ahora);
     const negocioId =
       typeof datos.negocioId === 'string' ? datos.negocioId : '';
     const negocioSnapshot = negocioId
@@ -119,6 +161,8 @@ export class ReservasClienteService {
         typeof datos.observaciones === 'string' ? datos.observaciones : null,
       motivo:
         mostrarMotivo && typeof datos.motivo === 'string' ? datos.motivo : null,
+      cancelable: cancelacion.cancelable,
+      cancelableHasta: cancelacion.cancelableHasta,
     };
   }
 

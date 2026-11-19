@@ -50,4 +50,20 @@ export class RespuestaDetalleReservaClienteDto extends OmitType(
     example: null,
   })
   motivo!: string | null;
+
+  @ApiProperty({
+    description:
+      'Si el cliente puede cancelar ahora (RN-49, RN-50); misma regla que PATCH /reservas/mias/:id/cancelar.',
+    example: true,
+  })
+  cancelable!: boolean;
+
+  @ApiProperty({
+    description:
+      'Último instante en que se puede cancelar, en UTC ISO 8601: inicio de la cita (Pendiente) o inicio menos 24 horas (Confirmada). null si el estado ya no permite cancelar.',
+    type: String,
+    nullable: true,
+    example: '2026-11-09T16:00:00.000Z',
+  })
+  cancelableHasta!: string | null;
 }
