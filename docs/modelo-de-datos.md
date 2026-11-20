@@ -486,9 +486,9 @@ Cuando `venceEn` pasa:
 }
 ```
 
-El horario se libera y el cliente recibe el aviso `RESERVA_VENCIDA` (MVP-25).
+El horario se libera. El aviso `RESERVA_VENCIDA` al cliente corresponde a MVP-28.
 
-La tarea programada de la API revisa cada minuto las pendientes vencidas (`estado == "pendiente"` y `venceEn <= ahora`) y la API también debe comprobar `venceEn` al consultar o intentar confirmar una reserva, para evitar depender únicamente de la tarea programada.
+La tarea programada de la API revisa cada minuto las pendientes vencidas (`estado == "pendiente"` y `venceEn <= ahora`) y la API también debe comprobar `venceEn` al consultar o intentar confirmar una reserva, para evitar depender únicamente de la tarea programada. Con `VENCIMIENTO_AUTOMATICO=false` la tarea no corre; el respaldo de las lecturas sigue aplicándose.
 
 ### No traslapes
 
@@ -686,6 +686,7 @@ firestore.indexes.json
 | `reservas` | `clienteUid ASC`, `inicio DESC` | Reservas del cliente |
 | `reservas` | `negocioId ASC`, `estado ASC`, `inicio ASC` | Reservas del negocio por estado |
 | `reservas` | `estado ASC`, `venceEn ASC` | Pendientes vencidas |
+| `reservas` | `negocioId ASC`, `estado ASC`, `venceEn ASC` | Pendientes vigentes del negocio (resumen) |
 | `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
 | `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
 | `negocios` | `visible ASC`, `categoriaId ASC`, `nombre ASC` | Lista filtrada por categoría |

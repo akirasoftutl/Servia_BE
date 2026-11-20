@@ -510,25 +510,19 @@ export class NegociosService {
 
     await db.runTransaction(async (transaccion) => {
       const snapshot = await transaccion.get(docRef);
-      const datos = snapshot.exists ? (snapshot.data() ?? {}) : {};
+      if (!snapshot.exists) {
+        throw new NotFoundException('La foto no existe en este negocio.');
+      }
+
+      const datos = snapshot.data() ?? {};
       this.validarNegocioActivo(datos);
 
       const fotos = normalizarFotos(datos.fotos);
       urlAnterior = mutar(fotos);
-      const actualizacion = {
+      transaccion.update(docRef, {
         fotos,
         actualizadoEn: FieldValue.serverTimestamp(),
-      };
-
-      if (snapshot.exists) {
-        transaccion.update(docRef, actualizacion);
-      } else {
-        transaccion.set(docRef, {
-          uidDueno: uid,
-          ...actualizacion,
-          creadoEn: FieldValue.serverTimestamp(),
-        });
-      }
+      });
     });
 
     return urlAnterior;

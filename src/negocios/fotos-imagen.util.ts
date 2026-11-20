@@ -175,6 +175,8 @@ function quitarExifWebp(contenido: Buffer): Buffer {
 
   const partes: Buffer[] = [];
   let posicion = 12;
+  let eliminoExif = false;
+  let indiceVp8x = -1;
 
   while (posicion + 8 <= contenido.length) {
     const tipo = contenido.toString('ascii', posicion, posicion + 4);
@@ -182,7 +184,12 @@ function quitarExifWebp(contenido: Buffer): Buffer {
     const total = 8 + longitud + (longitud % 2);
     if (posicion + total > contenido.length) return contenido;
 
-    if (tipo !== 'EXIF') {
+    if (tipo === 'EXIF') {
+      eliminoExif = true;
+    } else {
+      if (tipo === 'VP8X' && longitud >= 1) {
+        indiceVp8x = partes.length;
+      }
       partes.push(contenido.subarray(posicion, posicion + total));
     }
     posicion += total;
@@ -190,6 +197,12 @@ function quitarExifWebp(contenido: Buffer): Buffer {
 
   if (posicion < contenido.length) {
     partes.push(contenido.subarray(posicion));
+  }
+
+  if (eliminoExif && indiceVp8x >= 0) {
+    const vp8x = Buffer.from(partes[indiceVp8x]);
+    vp8x[8] &= ~0x08;
+    partes[indiceVp8x] = vp8x;
   }
 
   const cuerpo = Buffer.concat(partes);

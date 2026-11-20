@@ -358,6 +358,27 @@ describe('NegociosService - fotos', () => {
         ),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
+
+    it('responde 404 y borra el archivo si el documento del negocio no existe', async () => {
+      const db = new FirestoreEnMemoria();
+      const storage = new StorageFalso();
+      const servicio = crearServicio(db, storage);
+      const archivo = jpegValido();
+
+      const promesa = servicio.subirFoto(
+        NEGOCIO,
+        { tipo: 'portada' },
+        { buffer: archivo, size: archivo.length },
+      );
+
+      await expect(promesa).rejects.toBeInstanceOf(NotFoundException);
+      await expect(promesa).rejects.toThrow(
+        'La foto no existe en este negocio.',
+      );
+      expect(db.almacen.has('negocios/n1')).toBe(false);
+      expect(storage.archivos.size).toBe(0);
+      expect(storage.eliminados).toHaveLength(1);
+    });
   });
 
   describe('eliminarFoto', () => {
@@ -601,6 +622,34 @@ describe('NegociosService - fotos', () => {
       expect(limpio.includes(Buffer.from('EXIF'))).toBe(false);
       expect(limpio.includes(Buffer.from('VP8X'))).toBe(true);
       expect(limpio.readUInt32LE(4)).toBe(limpio.length - 8);
+    });
+
+    it('limpia el bit EXIF (0x08) de VP8X al quitar el chunk EXIF de un WebP', () => {
+      const chunk = (tipo: string, datos: Buffer) => {
+        const relleno = datos.length % 2;
+        const salida = Buffer.alloc(8 + datos.length + relleno);
+        salida.write(tipo, 0, 'ascii');
+        salida.writeUInt32LE(datos.length, 4);
+        datos.copy(salida, 8);
+        return salida;
+      };
+      const datosVp8x = Buffer.alloc(10);
+      datosVp8x[0] = 0x10 | 0x08;
+      const vp8x = chunk('VP8X', datosVp8x);
+      const exif = chunk('EXIF', Buffer.from('GPS'));
+      const cuerpo = Buffer.concat([vp8x, exif]);
+      const webp = Buffer.alloc(12 + cuerpo.length);
+      webp.write('RIFF', 0, 'ascii');
+      webp.writeUInt32LE(4 + cuerpo.length, 4);
+      webp.write('WEBP', 8, 'ascii');
+      cuerpo.copy(webp, 12);
+
+      const limpio = quitarExif(webp, 'webp');
+
+      expect(limpio.includes(Buffer.from('EXIF'))).toBe(false);
+      expect(limpio[12 + 8] & 0x08).toBe(0);
+      expect(limpio[12 + 8] & 0x10).toBe(0x10);
+      expect(webp[12 + 8] & 0x08).toBe(0x08);
     });
   });
 });
