@@ -518,6 +518,75 @@ export class ReservasNegocioService {
     });
   }
 
+  /** RN-46/RN-51/RN-54: solo el dueño completa una Confirmada ya iniciada. */
+  async completar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const reservaRef = db.collection('reservas').doc(id);
+    return db.runTransaction(async (transaction) => {
+      const documento = await transaction.get(reservaRef);
+      const datos = documento.data() ?? {};
+      // Misma respuesta antes de evaluar el estado de una reserva ajena (RN-46).
+      if (!documento.exists || datos.negocioId !== negocioId) {
+        throw new NotFoundException('La reserva no existe.');
+      }
+      const ahora = new Date();
+      const estado = estadoEfectivo(datos, ahora);
+      if (estado !== 'confirmada') {
+        throw new ConflictException(
+          `Esta reserva no se puede marcar como completada porque está ${estado}.`,
+        );
+      }
+      const inicio = fechaAUtc(datos.inicio);
+      if (!inicio || inicio.getTime() > ahora.getTime()) {
+        throw new ConflictException(
+          'La cita todavía no empieza; solo puedes marcar como completada una reserva cuando ya comenzó.',
+        );
+      }
+
+      const clienteUid =
+        typeof datos.clienteUid === 'string' ? datos.clienteUid : '';
+      const clienteDoc = clienteUid
+        ? await transaction.get(db.collection('usuarios').doc(clienteUid))
+        : undefined;
+      const cliente = clienteDoc?.data() ?? {};
+      transaction.update(reservaRef, {
+        estado: 'completada',
+        completadaEn: ahora,
+        actualizadaEn: ahora,
+      });
+      return {
+        id,
+        folio: typeof datos.folio === 'string' ? datos.folio : '',
+        estado: 'completada',
+        inicio: inicio.toISOString(),
+        fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+        servicio: servicioDe(datos.servicio),
+        cliente: {
+          nombre: typeof cliente.nombre === 'string' ? cliente.nombre : '',
+          telefono:
+            typeof cliente.telefono === 'string' ? cliente.telefono : null,
+          correo: typeof cliente.correo === 'string' ? cliente.correo : null,
+        },
+        venceEn: fechaAUtc(datos.venceEn)?.toISOString() ?? null,
+        segundosRestantes: null,
+        observaciones:
+          typeof datos.observaciones === 'string' ? datos.observaciones : null,
+        motivo: typeof datos.motivo === 'string' ? datos.motivo : null,
+      };
+    });
+  }
+
   private async leerSimple(
     negocioId: string,
     estados: EstadoReserva[],
