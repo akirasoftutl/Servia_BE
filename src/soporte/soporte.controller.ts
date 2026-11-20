@@ -7,12 +7,19 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { CrearReporteDto } from './crear-reporte.dto.js';
 import { ReporteDto } from './reporte.dto.js';
+import {
+  LIMITE_REPORTES_MIOS,
+  LIMITE_REPORTES_POR_DIA,
+  LIMITE_REPORTES_POR_HORA,
+  MENSAJE_LIMITE_REPORTES,
+} from './soporte.constantes.js';
 import { SoporteService } from './soporte.service.js';
 
 @ApiTags('soporte')
@@ -37,6 +44,9 @@ export class SoporteController {
     description:
       'Asunto de 5 a 100 y descripción de 20 a 1000 caracteres; no admite campos adicionales.',
   })
+  @ApiTooManyRequestsResponse({
+    description: `429: Superado el límite de ${LIMITE_REPORTES_POR_HORA} reportes por hora o ${LIMITE_REPORTES_POR_DIA} por día. «${MENSAJE_LIMITE_REPORTES}»`,
+  })
   crear(
     @UsuarioActual() usuario: UsuarioAutenticado,
     @Body() dto: CrearReporteDto,
@@ -46,7 +56,7 @@ export class SoporteController {
 
   @Get('mios')
   @ApiOperation({
-    summary: 'Consultar mis reportes, más recientes primero (HU-N118, RN-46).',
+    summary: `Consultar mis últimos ${LIMITE_REPORTES_MIOS} reportes, más recientes primero (HU-N118, RN-46).`,
   })
   @ApiOkResponse({ type: ReporteDto, isArray: true })
   mios(@UsuarioActual() usuario: UsuarioAutenticado) {
