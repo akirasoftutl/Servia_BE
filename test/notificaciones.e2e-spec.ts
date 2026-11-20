@@ -5,6 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { FirebaseService } from '../src/comun/firebase/firebase.service.js';
 import { exceptionFactoryValidacion } from '../src/comun/validacion/validacion.js';
+import { NotificacionesService } from '../src/notificaciones/notificaciones.service.js';
 import { FirestoreEnMemoria } from './firestore-en-memoria.js';
 
 // Lunes 9 de noviembre de 2026, 09:00 en Ciudad de México.
@@ -88,6 +89,95 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
   const servidor = () => app.getHttpServer();
   const como = (token: string) => ({ Authorization: `Bearer ${token}` });
 
+  describe('Preferencias HU-N109', () => {
+    const ruta = '/notificaciones/preferencias';
+    const valores = { nuevaSolicitud: false, reservaCancelada: true };
+    it('GET sin datos devuelve ambos verdaderos', async () => {
+      const respuesta = await request(servidor())
+        .get(ruta)
+        .set(como('negocio-1'))
+        .expect(200);
+      expect(respuesta.body).toEqual({
+        nuevaSolicitud: true,
+        reservaCancelada: true,
+      });
+    });
+    it('PUT y GET persisten por cuenta, sin modificar la otra RN-46', async () => {
+      await request(servidor())
+        .put(ruta)
+        .set(como('negocio-1'))
+        .send(valores)
+        .expect(200, valores);
+      await request(servidor())
+        .put(ruta)
+        .set(como('negocio-2'))
+        .send({ nuevaSolicitud: true, reservaCancelada: false })
+        .expect(200);
+      await request(servidor())
+        .get(ruta)
+        .set(como('negocio-1'))
+        .expect(200, valores);
+      await request(servidor())
+        .get(ruta)
+        .set(como('negocio-2'))
+        .expect(200, { nuevaSolicitud: true, reservaCancelada: false });
+    });
+    it.each(['NUEVA_SOLICITUD', 'RESERVA_CANCELADA_CLIENTE'])(
+      'PUT apaga %s solo en push y conserva aviso',
+      async (tipo) => {
+        await request(servidor())
+          .put(ruta)
+          .set(como('negocio-1'))
+          .send({ nuevaSolicitud: false, reservaCancelada: false })
+          .expect(200);
+        db.sembrar('usuarios/negocio-1/tokens/t', {
+          token: 'web',
+          activo: true,
+          plataforma: 'web',
+        });
+        await app
+          .get(NotificacionesService)
+          .notificar({
+            uid: 'negocio-1',
+            tipo,
+            titulo: 'Aviso',
+            cuerpo: 'Cuerpo',
+          });
+        expect(sendEachForMulticast).not.toHaveBeenCalled();
+        expect(db.documentos('notificaciones').map((d) => d.datos)).toEqual([
+          expect.objectContaining({ uid: 'negocio-1', tipo }),
+        ]);
+      },
+    );
+    it.each([
+      {},
+      { nuevaSolicitud: true },
+      { nuevaSolicitud: 'false', reservaCancelada: true },
+      { nuevaSolicitud: false, reservaCancelada: null },
+      { ...valores, uid: 'negocio-2' },
+      { ...valores, extra: true },
+    ])('400 cuerpo inválido %j sin escritura', async (cuerpo) => {
+      await request(servidor())
+        .put(ruta)
+        .set(como('negocio-1'))
+        .send(cuerpo)
+        .expect(400);
+      expect(db.almacen.size).toBe(0);
+    });
+    it.each(['get', 'put'] as const)(
+      '%s exige token y negocio',
+      async (metodo) => {
+        await request(servidor())[metodo](ruta).send(valores).expect(401);
+        await request(servidor())
+          [metodo](ruta)
+          .set(como('cliente-1'))
+          .send(valores)
+          .expect(403);
+        expect(db.almacen.size).toBe(0);
+      },
+    );
+  });
+
   describe('POST /notificaciones/tokens', () => {
     it('responde 401 sin token de sesión', async () => {
       await request(servidor())
@@ -114,16 +204,8 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
 
     it.each([
       ['sin token', { plataforma: 'android' }, 'token'],
-      [
-        'token vacío',
-        { token: '   ', plataforma: 'android' },
-        'token',
-      ],
-      [
-        'sin plataforma',
-        { token: 'tok-1' },
-        'plataforma',
-      ],
+      ['token vacío', { token: '   ', plataforma: 'android' }, 'token'],
+      ['sin plataforma', { token: 'tok-1' }, 'plataforma'],
       [
         'plataforma desconocida',
         { token: 'tok-1', plataforma: 'windows' },
@@ -176,12 +258,12 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .send({ token: 'tok-1', plataforma: 'android' })
         .expect(204);
 
-      expect(db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`)).toMatchObject(
-        { activo: false },
-      );
-      expect(db.almacen.get(`usuarios/c2/tokens/${hash('tok-1')}`)).toMatchObject(
-        { activo: true },
-      );
+      expect(
+        db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`),
+      ).toMatchObject({ activo: false });
+      expect(
+        db.almacen.get(`usuarios/c2/tokens/${hash('tok-1')}`),
+      ).toMatchObject({ activo: true });
     });
   });
 
@@ -201,9 +283,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .send({ token: 'tok-1' })
         .expect(204);
 
-      expect(db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`)).toMatchObject(
-        { activo: false },
-      );
+      expect(
+        db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`),
+      ).toMatchObject({ activo: false });
     });
 
     it('responde 204 aunque el token no exista', async () => {
@@ -229,9 +311,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .send({ token: 'tok-1' })
         .expect(204);
 
-      expect(db.almacen.get(`usuarios/c2/tokens/${hash('tok-1')}`)).toMatchObject(
-        { activo: true },
-      );
+      expect(
+        db.almacen.get(`usuarios/c2/tokens/${hash('tok-1')}`),
+      ).toMatchObject({ activo: true });
     });
 
     it('responde 400 sin token', async () => {
@@ -270,10 +352,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .set(como('c1'))
         .expect(200);
 
-      expect(primera.body.items.map((item: { id: string }) => item.id)).toEqual([
-        'n3',
-        'n2',
-      ]);
+      expect(primera.body.items.map((item: { id: string }) => item.id)).toEqual(
+        ['n3', 'n2'],
+      );
       expect(primera.body.noLeidas).toBe(2);
       expect(primera.body.siguiente).toEqual(expect.any(String));
 
@@ -283,9 +364,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .set(como('c1'))
         .expect(200);
 
-      expect(segunda.body.items.map((item: { id: string }) => item.id)).toEqual([
-        'n1',
-      ]);
+      expect(segunda.body.items.map((item: { id: string }) => item.id)).toEqual(
+        ['n1'],
+      );
       expect(segunda.body.noLeidas).toBe(2);
       expect(segunda.body.siguiente).toBeNull();
     });
@@ -296,9 +377,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .set(como('c2'))
         .expect(200);
 
-      expect(respuesta.body.items.map((item: { id: string }) => item.id)).toEqual(
-        ['n4'],
-      );
+      expect(
+        respuesta.body.items.map((item: { id: string }) => item.id),
+      ).toEqual(['n4']);
       expect(respuesta.body.noLeidas).toBe(1);
     });
 
@@ -313,9 +394,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .set(como('negocio-1'))
         .expect(200);
 
-      expect(respuesta.body.items.map((item: { id: string }) => item.id)).toEqual(
-        ['negocio1'],
-      );
+      expect(
+        respuesta.body.items.map((item: { id: string }) => item.id),
+      ).toEqual(['negocio1']);
     });
 
     it('usa 20 avisos por defecto', async () => {
@@ -363,7 +444,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .expect(200);
 
       expect(respuesta.body).toMatchObject({ id: 'n1', leida: true });
-      expect(db.almacen.get('notificaciones/n1')).toMatchObject({ leida: true });
+      expect(db.almacen.get('notificaciones/n1')).toMatchObject({
+        leida: true,
+      });
 
       const listado = await request(servidor())
         .get('/notificaciones')
@@ -395,7 +478,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .set(como('c1'))
         .expect(404);
 
-      expect(db.almacen.get('notificaciones/n1')).toMatchObject({ leida: false });
+      expect(db.almacen.get('notificaciones/n1')).toMatchObject({
+        leida: false,
+      });
     });
 
     it('responde 404 si el aviso no existe', async () => {
@@ -473,9 +558,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
           }),
         ]),
       );
-      expect(db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`)).toMatchObject(
-        { activo: true },
-      );
+      expect(
+        db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`),
+      ).toMatchObject({ activo: true });
     });
 
     it('crea los avisos para el cliente y para el negocio con los textos de la historia', async () => {
@@ -663,9 +748,9 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
           data: expect.objectContaining({ reservaId: creada.body.id }),
         }),
       );
-      expect(db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`)).toMatchObject(
-        { activo: false },
-      );
+      expect(
+        db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`),
+      ).toMatchObject({ activo: false });
     });
   });
 });
