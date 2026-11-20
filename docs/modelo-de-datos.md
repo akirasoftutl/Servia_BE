@@ -125,6 +125,7 @@ La API utiliza estos documentos para enviar notificaciones push mediante Firebas
 - Al cerrar sesión, la app llama a `DELETE /notificaciones/tokens` y el token queda con `activo: false`.
 - Los tokens que FCM rechaza como no registrados o inválidos también se marcan con `activo: false`.
 - El push usa `notification { title, body }` para que Android lo muestre con la app cerrada y `data { tipo, reservaId, notificacionId }` para que la app navegue al detalle.
+- En los tokens de plataforma `web`, el push del negocio incluye además `webpush.notification.icon: "/pwa-192x192.png"` (MVP-29). Los tokens nativos ignoran esa configuración.
 
 ---
 
@@ -545,6 +546,8 @@ Representa una notificación asociada a un usuario.
 | `RESERVA_CANCELADA_CLIENTE` | Negocio | El cliente retiró o canceló una reserva (MVP-21, MVP-29) |
 
 Para un negocio, `uid` es el `uid` del dueño, que también es el ID del negocio.
+
+Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea o cancela igual y el aviso sigue disponible en `GET /notificaciones`. Cada negocio solo recibe los avisos de sus propias reservas (RN-46).
 
 La API crea las notificaciones y envía el push correspondiente mediante FCM.
 

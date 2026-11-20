@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FirestoreEnMemoria } from '../../test/firestore-en-memoria.js';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import type { NotificacionesService } from '../notificaciones/notificaciones.service.js';
 import { ReservasClienteService } from './reservas-cliente.service.js';
 
 const AHORA = new Date('2026-11-20T02:30:00.000Z');
@@ -12,16 +13,24 @@ function preparar(cambios: Record<string, unknown> = {}) {
     clienteUid: 'c1',
     folio: 'SRV-7KQ2MX',
     estado: 'pendiente',
+    negocioId: 'n1',
+    servicio: { id: 's1', nombre: 'Corte' },
     inicio: new Date(AHORA.getTime() + 86400000),
     venceEn: new Date(AHORA.getTime() + 3600000),
     ...cambios,
   });
   const firebase = { firestore: () => db } as unknown as FirebaseService;
+  const avisarReservaCanceladaPorCliente = vi.fn().mockResolvedValue(undefined);
+  const notificaciones = {
+    avisarReservaCanceladaPorCliente,
+  } as unknown as NotificacionesService;
   return {
     db,
+    avisarReservaCanceladaPorCliente,
     servicio: new ReservasClienteService(
       firebase,
       new DisponibilidadService(firebase),
+      notificaciones,
     ),
   };
 }
@@ -128,5 +137,38 @@ describe('ReservasClienteService.cancelar', () => {
     expect(resultados.find((r) => r.status === 'rejected')).toMatchObject({
       reason: { status: 409 },
     });
+  });
+});
+
+describe('ReservasClienteService.cancelar: aviso al negocio (MVP-29)', () => {
+  it('avisa al negocio tras cancelar', async () => {
+    const { servicio, avisarReservaCanceladaPorCliente } = preparar();
+    await servicio.cancelar(CLIENTE, 'r1');
+    expect(avisarReservaCanceladaPorCliente).toHaveBeenCalledWith({
+      negocioId: 'n1',
+      clienteUid: 'c1',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicio: new Date(AHORA.getTime() + 86400000),
+    });
+  });
+  it('no avisa si la reserva no se puede cancelar', async () => {
+    const { servicio, avisarReservaCanceladaPorCliente } = preparar({
+      estado: 'rechazada',
+    });
+    await expect(servicio.cancelar(CLIENTE, 'r1')).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(avisarReservaCanceladaPorCliente).not.toHaveBeenCalled();
+  });
+  it('un fallo del aviso no rompe la cancelación', async () => {
+    const { db, servicio, avisarReservaCanceladaPorCliente } = preparar();
+    avisarReservaCanceladaPorCliente.mockRejectedValueOnce(new Error('fcm'));
+    expect(await servicio.cancelar(CLIENTE, 'r1')).toHaveProperty(
+      'estado',
+      'cancelada',
+    );
+    expect(db.almacen.get('reservas/r1')).toHaveProperty('estado', 'cancelada');
   });
 });

@@ -63,8 +63,10 @@ function preparar() {
   const firebase = { firestore: () => db } as unknown as FirebaseService;
   const disponibilidad = new DisponibilidadService(firebase);
   const avisarSolicitudRegistrada = vi.fn().mockResolvedValue(undefined);
+  const avisarNuevaSolicitud = vi.fn().mockResolvedValue(undefined);
   const notificaciones = {
     avisarSolicitudRegistrada,
+    avisarNuevaSolicitud,
   } as unknown as NotificacionesService;
   const servicio = new ReservasClienteService(
     firebase,
@@ -78,6 +80,7 @@ function preparar() {
     disponibilidad,
     notificaciones,
     avisarSolicitudRegistrada,
+    avisarNuevaSolicitud,
     reservas,
   };
 }
@@ -483,6 +486,21 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
     });
   });
 
+  it('avisa al negocio de la solicitud nueva después de crear la reserva (MVP-29)', async () => {
+    const { servicio, avisarNuevaSolicitud } = preparar();
+    const respuesta = await servicio.crear(cliente('c1'), solicitud());
+
+    expect(avisarNuevaSolicitud).toHaveBeenCalledWith({
+      negocioId: 'n1',
+      clienteUid: 'c1',
+      reservaId: respuesta.id,
+      folio: respuesta.folio,
+      servicioNombre: 'Corte',
+      inicio: INICIO_UTC,
+      venceEn: new Date('2026-11-09T17:00:00.000Z'),
+    });
+  });
+
   it('si el aviso falla, la reserva se crea igual (MVP-28)', async () => {
     const { servicio, avisarSolicitudRegistrada, reservas } = preparar();
     avisarSolicitudRegistrada.mockRejectedValueOnce(
@@ -495,11 +513,23 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
     expect(reservas()).toHaveLength(1);
   });
 
+  it('si el aviso al negocio falla, la reserva se crea igual (MVP-29)', async () => {
+    const { servicio, avisarNuevaSolicitud, reservas } = preparar();
+    avisarNuevaSolicitud.mockRejectedValueOnce(new Error('FCM no disponible'));
+
+    const respuesta = await servicio.crear(cliente(), solicitud());
+
+    expect(respuesta.estado).toBe('pendiente');
+    expect(reservas()).toHaveLength(1);
+  });
+
   it('no avisa si la reserva no se pudo crear', async () => {
-    const { servicio, avisarSolicitudRegistrada } = preparar();
+    const { servicio, avisarSolicitudRegistrada, avisarNuevaSolicitud } =
+      preparar();
     await expect(servicio.crear(undefined, solicitud())).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
     expect(avisarSolicitudRegistrada).not.toHaveBeenCalled();
+    expect(avisarNuevaSolicitud).not.toHaveBeenCalled();
   });
 });

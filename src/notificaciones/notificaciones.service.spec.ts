@@ -356,6 +356,57 @@ describe('NotificacionesService.notificar (MVP-28)', () => {
     });
   });
 
+  it('incluye el icono de la PWA en el push web (MVP-29)', async () => {
+    const { db, servicio, sendEachForMulticast } = preparar();
+    db.sembrar('usuarios/u1/tokens/t1', {
+      token: 'fcm-web',
+      activo: true,
+      plataforma: 'web',
+    });
+    db.sembrar('usuarios/u1/tokens/t2', {
+      token: 'fcm-android',
+      activo: true,
+      plataforma: 'android',
+    });
+
+    await servicio.notificar({
+      uid: 'u1',
+      tipo: 'NUEVA_SOLICITUD',
+      reservaId: 'r1',
+      titulo: 'Nueva solicitud',
+      cuerpo: 'Llegó una solicitud.',
+    });
+
+    expect(sendEachForMulticast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokens: ['fcm-web', 'fcm-android'],
+        webpush: {
+          notification: { icon: '/pwa-192x192.png' },
+        },
+      }),
+    );
+  });
+
+  it('no agrega webpush si ningún token es de plataforma web', async () => {
+    const { db, servicio, sendEachForMulticast } = preparar();
+    db.sembrar('usuarios/u1/tokens/t1', {
+      token: 'fcm-android',
+      activo: true,
+      plataforma: 'android',
+    });
+
+    await servicio.notificar({
+      uid: 'u1',
+      tipo: 'NUEVA_SOLICITUD',
+      reservaId: 'r1',
+      titulo: 'Nueva solicitud',
+      cuerpo: 'Llegó una solicitud.',
+    });
+
+    const [llamada] = sendEachForMulticast.mock.calls[0];
+    expect(llamada).not.toHaveProperty('webpush');
+  });
+
   it('no incluye reservaId en data cuando el aviso no tiene reserva', async () => {
     const { db, servicio, sendEachForMulticast } = preparar();
     db.sembrar('usuarios/u1/tokens/t1', {
@@ -643,6 +694,81 @@ describe('NotificacionesService avisos al cliente (MVP-28)', () => {
       titulo: 'Reserva cancelada por el negocio',
       cuerpo:
         'Tu reserva SRV-7KQ2MX de Corte para el 10/11/2026 a las 10:00 fue cancelada. Motivo: Emergencia',
+    });
+  });
+});
+
+describe('NotificacionesService avisos al negocio (MVP-29)', () => {
+  it('avisa la solicitud nueva con el nombre del cliente y la hora límite del negocio', async () => {
+    const { db, servicio } = preparar();
+    db.sembrar('negocios/n1', { zonaHoraria: 'America/Mexico_City' });
+    db.sembrar('usuarios/c1', { nombre: 'Juan Pérez' });
+
+    await servicio.avisarNuevaSolicitud({
+      negocioId: 'n1',
+      clienteUid: 'c1',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicio: new Date('2026-11-10T16:00:00.000Z'),
+      venceEn: new Date('2026-11-09T17:00:00.000Z'),
+    });
+
+    expect(db.documentos('notificaciones')[0].datos).toMatchObject({
+      uid: 'n1',
+      tipo: 'NUEVA_SOLICITUD',
+      reservaId: 'r1',
+      titulo: 'Nueva solicitud',
+      cuerpo:
+        'Juan Pérez pidió Corte para el 10/11/2026 a las 10:00. Tienes hasta las 11:00 para responder.',
+    });
+  });
+
+  it('usa un nombre genérico si no encuentra al cliente y el aviso no se pierde', async () => {
+    const { db, servicio } = preparar();
+    db.sembrar('negocios/n1', { zonaHoraria: 'America/Mexico_City' });
+
+    await servicio.avisarNuevaSolicitud({
+      negocioId: 'n1',
+      clienteUid: 'c-desconocido',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicio: new Date('2026-11-10T16:00:00.000Z'),
+      venceEn: new Date('2026-11-09T17:00:00.000Z'),
+    });
+
+    expect(db.documentos('notificaciones')[0].datos).toMatchObject({
+      uid: 'n1',
+      tipo: 'NUEVA_SOLICITUD',
+      cuerpo:
+        'Un cliente pidió Corte para el 10/11/2026 a las 10:00. Tienes hasta las 11:00 para responder.',
+    });
+  });
+
+  it('avisa solo al negocio cuando el cliente cancela su reserva', async () => {
+    const { db, servicio } = preparar();
+    db.sembrar('negocios/n1', { zonaHoraria: 'America/Mexico_City' });
+    db.sembrar('usuarios/c1', { nombre: 'Juan Pérez' });
+
+    await servicio.avisarReservaCanceladaPorCliente({
+      negocioId: 'n1',
+      clienteUid: 'c1',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicio: new Date('2026-11-10T16:00:00.000Z'),
+    });
+
+    const avisos = db.documentos('notificaciones');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].datos).toMatchObject({
+      uid: 'n1',
+      tipo: 'RESERVA_CANCELADA_CLIENTE',
+      reservaId: 'r1',
+      titulo: 'Reserva cancelada por el cliente',
+      cuerpo:
+        'Juan Pérez canceló su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00. El horario quedó libre.',
     });
   });
 });

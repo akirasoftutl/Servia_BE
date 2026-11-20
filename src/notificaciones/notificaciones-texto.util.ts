@@ -1,5 +1,5 @@
 /**
- * Textos de los avisos al cliente (MVP-28).
+ * Textos de los avisos de Servia (MVP-28 y MVP-29).
  *
  * Las fechas y horas se muestran en la zona horaria del negocio, con el
  * formato dd/mm/aaaa y HH:mm, no en UTC ni en la zona del servidor.
@@ -83,4 +83,25 @@ export function cuerpoReservaCanceladaPorNegocio(
 ): string {
   const cita = formatearFechaHoraLocal(datos.inicio, datos.zonaHoraria);
   return `Tu reserva ${datos.folio} de ${datos.servicio} para el ${cita.fecha} a las ${cita.hora} fue cancelada. Motivo: ${datos.motivo}`;
+}
+
+/** Texto del aviso al negocio cuando llega una solicitud nueva (MVP-29). */
+export function cuerpoNuevaSolicitud(datos: {
+  cliente: string;
+  servicio: string;
+  inicio: Date;
+  venceEn: Date;
+  zonaHoraria: string;
+}): string {
+  const cita = formatearFechaHoraLocal(datos.inicio, datos.zonaHoraria);
+  const vence = formatearHoraLocal(datos.venceEn, datos.zonaHoraria);
+  return `${datos.cliente} pidió ${datos.servicio} para el ${cita.fecha} a las ${cita.hora}. Tienes hasta las ${vence} para responder.`;
+}
+
+/** Texto del aviso al negocio cuando el cliente cancela (MVP-29, MVP-21). */
+export function cuerpoReservaCanceladaPorCliente(datos: DatosCita & {
+  cliente: string;
+}): string {
+  const cita = formatearFechaHoraLocal(datos.inicio, datos.zonaHoraria);
+  return `${datos.cliente} canceló su reserva ${datos.folio} de ${datos.servicio} del ${cita.fecha} a las ${cita.hora}. El horario quedó libre.`;
 }

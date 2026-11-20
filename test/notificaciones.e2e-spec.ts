@@ -438,7 +438,7 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
       inicio: '2026-11-10T10:00:00-06:00',
     };
 
-    it('si FCM falla, la reserva se crea y el aviso queda en la lista', async () => {
+    it('si FCM falla, la reserva se crea y los avisos quedan en la lista', async () => {
       db.sembrar(`usuarios/c1/tokens/${hash('tok-1')}`, {
         token: 'tok-1',
         plataforma: 'android',
@@ -455,15 +455,180 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .expect(201);
 
       expect(db.documentos('reservas')).toHaveLength(1);
-      const [notificacion] = db.documentos('notificaciones');
-      expect(notificacion.datos).toMatchObject({
-        uid: 'c1',
-        tipo: 'SOLICITUD_REGISTRADA',
-        reservaId: creada.body.id,
-        leida: false,
-      });
+      const avisos = db.documentos('notificaciones').map(({ datos }) => datos);
+      expect(avisos).toHaveLength(2);
+      expect(avisos).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            uid: 'c1',
+            tipo: 'SOLICITUD_REGISTRADA',
+            reservaId: creada.body.id,
+            leida: false,
+          }),
+          expect.objectContaining({
+            uid: 'n1',
+            tipo: 'NUEVA_SOLICITUD',
+            reservaId: creada.body.id,
+            leida: false,
+          }),
+        ]),
+      );
       expect(db.almacen.get(`usuarios/c1/tokens/${hash('tok-1')}`)).toMatchObject(
         { activo: true },
+      );
+    });
+
+    it('crea los avisos para el cliente y para el negocio con los textos de la historia', async () => {
+      db.sembrar('usuarios/c1', { nombre: 'Juan Pérez' });
+
+      const creada = await request(servidor())
+        .post('/reservas')
+        .set(como('c1'))
+        .send(solicitud)
+        .expect(201);
+
+      const avisos = db.documentos('notificaciones').map(({ datos }) => datos);
+      expect(avisos).toHaveLength(2);
+      expect(avisos).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            uid: 'c1',
+            tipo: 'SOLICITUD_REGISTRADA',
+            reservaId: creada.body.id,
+            titulo: 'Solicitud enviada',
+          }),
+          expect.objectContaining({
+            uid: 'n1',
+            tipo: 'NUEVA_SOLICITUD',
+            reservaId: creada.body.id,
+            titulo: 'Nueva solicitud',
+            cuerpo:
+              'Juan Pérez pidió Corte para el 10/11/2026 a las 10:00. Tienes hasta las 11:00 para responder.',
+          }),
+        ]),
+      );
+
+      const delCliente = await request(servidor())
+        .get('/notificaciones')
+        .set(como('c1'))
+        .expect(200);
+      expect(delCliente.body.items).toHaveLength(1);
+      expect(delCliente.body.items[0].tipo).toBe('SOLICITUD_REGISTRADA');
+
+      const delNegocio = await request(servidor())
+        .get('/notificaciones')
+        .set(como('n1'))
+        .expect(200);
+      expect(delNegocio.body.items).toHaveLength(1);
+      expect(delNegocio.body.items[0]).toMatchObject({
+        tipo: 'NUEVA_SOLICITUD',
+        reservaId: creada.body.id,
+      });
+    });
+
+    it('un negocio no recibe avisos de las reservas de otro negocio', async () => {
+      db.sembrar('negocios/n2', {
+        visible: true,
+        activo: true,
+        aceptaReservas: true,
+        zonaHoraria: 'America/Mexico_City',
+      });
+      db.sembrar('negocios/n2/servicios/s1', {
+        nombre: 'Corte',
+        precio: 150,
+        duracionMin: 60,
+        activo: true,
+        tuvoReservas: false,
+      });
+      db.sembrar('negocios/n2/horario/semana', {
+        lunes: DIA,
+        martes: DIA,
+        miercoles: DIA,
+        jueves: DIA,
+        viernes: DIA,
+        sabado: null,
+        domingo: null,
+      });
+
+      const deN1 = await request(servidor())
+        .post('/reservas')
+        .set(como('c1'))
+        .send(solicitud)
+        .expect(201);
+      const deN2 = await request(servidor())
+        .post('/reservas')
+        .set(como('c2'))
+        .send({ ...solicitud, negocioId: 'n2' })
+        .expect(201);
+
+      const avisosN1 = await request(servidor())
+        .get('/notificaciones')
+        .set(como('n1'))
+        .expect(200);
+      expect(avisosN1.body.items).toHaveLength(1);
+      expect(avisosN1.body.items[0]).toMatchObject({
+        tipo: 'NUEVA_SOLICITUD',
+        reservaId: deN1.body.id,
+      });
+
+      const avisosN2 = await request(servidor())
+        .get('/notificaciones')
+        .set(como('n2'))
+        .expect(200);
+      expect(avisosN2.body.items).toHaveLength(1);
+      expect(avisosN2.body.items[0]).toMatchObject({
+        tipo: 'NUEVA_SOLICITUD',
+        reservaId: deN2.body.id,
+      });
+    });
+
+    it('sin tokens, la reserva se crea y el aviso del negocio queda en la lista', async () => {
+      const creada = await request(servidor())
+        .post('/reservas')
+        .set(como('c1'))
+        .send(solicitud)
+        .expect(201);
+
+      expect(sendEachForMulticast).not.toHaveBeenCalled();
+      const delNegocio = await request(servidor())
+        .get('/notificaciones')
+        .set(como('n1'))
+        .expect(200);
+      expect(delNegocio.body.items).toEqual([
+        expect.objectContaining({
+          tipo: 'NUEVA_SOLICITUD',
+          reservaId: creada.body.id,
+        }),
+      ]);
+    });
+
+    it('el push web del negocio lleva el icono de la PWA', async () => {
+      db.sembrar(`usuarios/n1/tokens/${hash('tok-web')}`, {
+        token: 'tok-web',
+        plataforma: 'web',
+        activo: true,
+        creadoEn: AHORA,
+        actualizadoEn: AHORA,
+      });
+
+      const creada = await request(servidor())
+        .post('/reservas')
+        .set(como('c1'))
+        .send(solicitud)
+        .expect(201);
+
+      expect(sendEachForMulticast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tokens: ['tok-web'],
+          notification: expect.objectContaining({ title: 'Nueva solicitud' }),
+          data: expect.objectContaining({
+            tipo: 'NUEVA_SOLICITUD',
+            reservaId: creada.body.id,
+          }),
+          webpush: {
+            notification: { icon: '/pwa-192x192.png' },
+          },
+        }),
       );
     });
 
