@@ -49,6 +49,8 @@ Del JSON se copian tres campos a tu `.env`:
 | `FIREBASE_CLIENT_EMAIL` | `client_email` |
 | `FIREBASE_PRIVATE_KEY` | `private_key`, en una sola línea, entre comillas y con los `\n` tal cual |
 
+Las fotos de los negocios **no** se guardan en Firebase: viven en Supabase Storage. Ver `docs/supabase.md`.
+
 Para comprobarlo, corre `npm run start:dev` y abre http://localhost:3000/salud: debe responder `"firebase": true`.
 
 El tipo de cuenta (`cliente` o `negocio`) viaja en el token como *custom claim* `tipo`. Lo pone la API al registrar la cuenta (MVP-01 y MVP-02); el guard lo lee y lo deja en `@UsuarioActual()`.
