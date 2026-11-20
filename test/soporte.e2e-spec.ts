@@ -1,9 +1,15 @@
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Timestamp } from 'firebase-admin/firestore';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { FirebaseService } from '../src/comun/firebase/firebase.service.js';
 import { exceptionFactoryValidacion } from '../src/comun/validacion/validacion.js';
+import {
+  LIMITE_REPORTES_MIOS,
+  LIMITE_REPORTES_POR_HORA,
+  MENSAJE_LIMITE_REPORTES,
+} from '../src/soporte/soporte.constantes.js';
 import { FirestoreEnMemoria } from './firestore-en-memoria.js';
 
 // HTTP real, guards, validación y servicio; solo Firebase se sustituye.
@@ -111,4 +117,55 @@ describe('Soporte por HTTP BE#101', () => {
       expect(db.documentos('reportes')).toHaveLength(0);
     },
   );
+
+  it('BE#104: 429 en HTTP al pasar el límite sin escribir y sin afectar a otra cuenta', async () => {
+    for (let i = 0; i < LIMITE_REPORTES_POR_HORA; i++) {
+      await request(app.getHttpServer())
+        .post('/soporte/reportes')
+        .auth('cliente1', { type: 'bearer' })
+        .send(cuerpo)
+        .expect(201);
+    }
+
+    const bloqueado = await request(app.getHttpServer())
+      .post('/soporte/reportes')
+      .auth('cliente1', { type: 'bearer' })
+      .send(cuerpo)
+      .expect(429);
+    expect(bloqueado.body.message).toBe(MENSAJE_LIMITE_REPORTES);
+    expect(
+      db.documentos('reportes').filter((d) => d.datos.uid === 'cliente1'),
+    ).toHaveLength(LIMITE_REPORTES_POR_HORA);
+
+    await request(app.getHttpServer())
+      .post('/soporte/reportes')
+      .auth('negocio1', { type: 'bearer' })
+      .send(cuerpo)
+      .expect(201);
+    expect(
+      db.documentos('reportes').filter((d) => d.datos.uid === 'negocio1'),
+    ).toHaveLength(1);
+  });
+
+  it('BE#104: GET /soporte/reportes/mios devuelve a lo más los últimos 50 propios', async () => {
+    const base = new Date('2026-11-20T00:00:00.000Z').getTime();
+    for (let i = 1; i <= LIMITE_REPORTES_MIOS + 5; i++) {
+      db.sembrar(`reportes/h-${String(i).padStart(2, '0')}`, {
+        asunto: `Reporte ${i}`,
+        descripcion: 'Descripción suficientemente larga para prueba.',
+        uid: 'cliente1',
+        tipo: 'cliente',
+        estado: 'abierto',
+        creadaEn: Timestamp.fromDate(new Date(base + i * 60_000)),
+      });
+    }
+
+    const r = await request(app.getHttpServer())
+      .get('/soporte/reportes/mios')
+      .auth('cliente1', { type: 'bearer' })
+      .expect(200);
+    expect(r.body).toHaveLength(LIMITE_REPORTES_MIOS);
+    expect(r.body[0].id).toBe('h-55');
+    expect(r.body[LIMITE_REPORTES_MIOS - 1].id).toBe('h-06');
+  });
 });
