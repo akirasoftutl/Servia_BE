@@ -19,3 +19,6 @@ cuenta-de-servicio*.json
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Emulador de Firebase
+.firebase/
