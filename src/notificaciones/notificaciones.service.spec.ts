@@ -357,11 +357,15 @@ describe('NotificacionesService.notificar (MVP-28)', () => {
   });
 
   it('no incluye reservaId en data cuando el aviso no tiene reserva', async () => {
-    const { servicio, sendEachForMulticast } = preparar();
+    const { db, servicio, sendEachForMulticast } = preparar();
+    db.sembrar('usuarios/u1/tokens/t1', {
+      token: 'fcm-1',
+      activo: true,
+    });
     sendEachForMulticast.mockResolvedValue({
-      successCount: 0,
+      successCount: 1,
       failureCount: 0,
-      responses: [],
+      responses: [{ success: true }],
     });
 
     await servicio.notificar({
@@ -371,7 +375,21 @@ describe('NotificacionesService.notificar (MVP-28)', () => {
       cuerpo: 'Venció.',
     });
 
-    expect(sendEachForMulticast).not.toHaveBeenCalled();
+    const [avisoCreado] = db.documentos('notificaciones');
+    expect(sendEachForMulticast).toHaveBeenCalledTimes(1);
+    const payload = sendEachForMulticast.mock.calls[0][0];
+    expect(payload).toEqual({
+      tokens: ['fcm-1'],
+      notification: {
+        title: 'Solicitud vencida',
+        body: 'Venció.',
+      },
+      data: {
+        tipo: 'RESERVA_VENCIDA',
+        notificacionId: avisoCreado.ruta.split('/')[1],
+      },
+    });
+    expect(payload.data).not.toHaveProperty('reservaId');
   });
 });
 
@@ -502,6 +520,25 @@ describe('NotificacionesService.marcarLeida (MVP-28)', () => {
       servicio.marcarLeida(undefined, 'n1'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
+
+  it.each([
+    ['vacío', ''],
+    ['solo espacios', '   '],
+    ['con diagonal', 'a/b'],
+    ['punto', '.'],
+    ['doble punto', '..'],
+  ])(
+    'responde 404 si el id es inválido (%s) sin consultar Firestore',
+    async (_caso, id) => {
+      const { db, servicio } = preparar();
+
+      await expect(servicio.marcarLeida(USUARIO, id)).rejects.toMatchObject({
+        message: 'El aviso no existe.',
+        status: 404,
+      });
+      expect(db.lecturas).toHaveLength(0);
+    },
+  );
 });
 
 describe('NotificacionesService avisos al cliente (MVP-28)', () => {

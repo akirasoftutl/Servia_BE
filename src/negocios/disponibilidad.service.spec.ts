@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { fechaLocalAUtcConZonaNormalizada } from './disponibilidad-tiempo.util.js';
@@ -126,6 +126,7 @@ function preparar(opciones: Opciones = {}) {
 
   return {
     disponibilidad,
+    db,
     reservasConsulta,
     bloqueosConsulta,
   };
@@ -563,6 +564,137 @@ describe('DisponibilidadService', () => {
     expect(listaDias.every((dia) => dia.disponible === false)).toBe(true);
     expect(await disponibilidad.consultar('n1', 's1', '2026-11-02')).toEqual(
       [],
+    );
+  });
+});
+
+describe('comprobarHorarioDisponibleParaAceptar (MVP-24)', () => {
+  it('no lanza error si el horario está completamente libre', async () => {
+    const { disponibilidad, db } = preparar({
+      reservas: [],
+      bloqueos: [],
+    });
+    const tx = { get: vi.fn(async (q) => q.get()) } as any;
+
+    await expect(
+      disponibilidad.comprobarHorarioDisponibleParaAceptar(
+        tx,
+        db as any,
+        'n1',
+        'res-1',
+        new Date('2026-11-02T16:00:00.000Z'),
+        new Date('2026-11-02T17:00:00.000Z'),
+        'America/Mexico_City',
+        new Date('2026-11-02T12:00:00.000Z'),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('no colisiona consigo misma (la reserva que se está aceptando)', async () => {
+    const { disponibilidad, db } = preparar({
+      reservas: [
+        {
+          id: 'res-actual',
+          negocioId: 'n1',
+          estado: 'pendiente',
+          inicio: new Date('2026-11-02T16:00:00.000Z'),
+          fin: new Date('2026-11-02T17:00:00.000Z'),
+        },
+      ],
+      bloqueos: [],
+    });
+    // Simular que el doc retornado en la consulta tenga id 'res-actual'
+    const tx = {
+      get: vi.fn(async (q) => {
+        const res = await q.get();
+        return {
+          docs: res.docs.map((d: any) => ({ ...d, id: 'res-actual' })),
+        };
+      }),
+    } as any;
+
+    await expect(
+      disponibilidad.comprobarHorarioDisponibleParaAceptar(
+        tx,
+        db as any,
+        'n1',
+        'res-actual',
+        new Date('2026-11-02T16:00:00.000Z'),
+        new Date('2026-11-02T17:00:00.000Z'),
+        'America/Mexico_City',
+        new Date('2026-11-02T12:00:00.000Z'),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('lanza 409 si colisiona con otra reserva confirmada', async () => {
+    const { disponibilidad, db } = preparar({
+      reservas: [
+        {
+          id: 'otra-reserva',
+          negocioId: 'n1',
+          estado: 'confirmada',
+          inicio: new Date('2026-11-02T16:00:00.000Z'),
+          fin: new Date('2026-11-02T17:00:00.000Z'),
+        },
+      ],
+      bloqueos: [],
+    });
+    const tx = {
+      get: vi.fn(async (q) => {
+        const res = await q.get();
+        return {
+          docs: res.docs.map((d: any) => ({ ...d, id: 'otra-reserva' })),
+        };
+      }),
+    } as any;
+
+    await expect(
+      disponibilidad.comprobarHorarioDisponibleParaAceptar(
+        tx,
+        db as any,
+        'n1',
+        'res-1',
+        new Date('2026-11-02T16:30:00.000Z'),
+        new Date('2026-11-02T17:30:00.000Z'),
+        'America/Mexico_City',
+        new Date('2026-11-02T12:00:00.000Z'),
+      ),
+    ).rejects.toThrow(
+      new ConflictException(
+        'El horario de esta reserva ya no está disponible. No se puede confirmar.',
+      ),
+    );
+  });
+
+  it('lanza 409 si colisiona con un bloqueo activo', async () => {
+    const { disponibilidad, db } = preparar({
+      reservas: [],
+      bloqueos: [
+        {
+          activo: true,
+          inicio: new Date('2026-11-02T15:00:00.000Z'),
+          fin: new Date('2026-11-02T17:00:00.000Z'),
+        },
+      ],
+    });
+    const tx = { get: vi.fn(async (q) => q.get()) } as any;
+
+    await expect(
+      disponibilidad.comprobarHorarioDisponibleParaAceptar(
+        tx,
+        db as any,
+        'n1',
+        'res-1',
+        new Date('2026-11-02T16:00:00.000Z'),
+        new Date('2026-11-02T17:00:00.000Z'),
+        'America/Mexico_City',
+        new Date('2026-11-02T12:00:00.000Z'),
+      ),
+    ).rejects.toThrow(
+      new ConflictException(
+        'El horario de esta reserva ya no está disponible. No se puede confirmar.',
+      ),
     );
   });
 });
