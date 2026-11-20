@@ -264,6 +264,15 @@ export class NotificacionesService {
     id: string,
   ): Promise<NotificacionDto> {
     const uid = this.uidDe(usuario);
+    if (
+      !id ||
+      id.trim().length === 0 ||
+      id.includes('/') ||
+      id === '.' ||
+      id === '..'
+    ) {
+      throw new NotFoundException('El aviso no existe.');
+    }
     const referencia = this.firebase
       .firestore()
       .collection('notificaciones')

@@ -434,6 +434,62 @@ export class DisponibilidadService {
   }
 
   /**
+   * Comprueba, dentro de una transacción de Firestore, que una solicitud pendiente
+   * pueda ser aceptada por el negocio sin chocar con bloqueos activos ni con
+   * otras reservas que ocupan horario (confirmadas o pendientes no vencidas) (MVP-24).
+   *
+   * Excluye la reserva que se está aceptando (
+eservaId) para no colisionar consigo misma.
+   */
+  async comprobarHorarioDisponibleParaAceptar(
+    tx: Transaction,
+    db: Firestore,
+    negocioId: string,
+    reservaId: string,
+    inicio: Date,
+    fin: Date,
+    zonaHoraria: string,
+    ahora: Date = new Date(),
+  ): Promise<void> {
+    const fecha = fechaLocalTexto(inicio, zonaHoraria);
+    const bloqueosSnapshot = await tx.get(
+      this.consultaBloqueosActivos(db, negocioId),
+    );
+    const bloqueos = intervalosBloqueosActivos(
+      bloqueosSnapshot.docs.map((doc) => doc.data()),
+    );
+
+    const reservasSnapshot = await tx.get(
+      this.consultaReservasDelRango(
+        db,
+        negocioId,
+        fecha,
+        diaSiguienteIso(fecha),
+        zonaHoraria,
+      ),
+    );
+    const reservasOcupadas = intervalosReservasOcupadas(
+      reservasSnapshot.docs
+        .filter((doc) => doc.id !== reservaId)
+        .map((doc) => doc.data()),
+      ahora,
+    );
+
+    const chocaConReserva = reservasOcupadas.some((intervalo) =>
+      this.solapa(inicio, fin, intervalo),
+    );
+    const chocaConBloqueo = bloqueos.some((intervalo) =>
+      this.solapa(inicio, fin, intervalo),
+    );
+
+    if (chocaConReserva || chocaConBloqueo) {
+      throw new ConflictException(
+        'El horario de esta reserva ya no está disponible. No se puede confirmar.',
+      );
+    }
+  }
+
+  /**
    * Obtiene las reservas pendientes y confirmadas que empiezan dentro del
    * rango consultado. El filtro por estado se hace en memoria para no requerir
    * un índice compuesto adicional.
@@ -521,7 +577,7 @@ function intervalosValidos(
  * vencidas. RN-41/RN-57/RN-58: una Pendiente con `venceEn` pasado libera el
  * horario aunque la tarea de vencimiento aún no haya corrido.
  */
-function intervalosReservasOcupadas(
+export function intervalosReservasOcupadas(
   reservas: DocumentData[],
   ahora: Date,
 ): IntervaloUtc[] {
@@ -542,7 +598,7 @@ function intervalosReservasOcupadas(
 }
 
 /** Intervalos de los bloqueos activos con fechas válidas. */
-function intervalosBloqueosActivos(bloqueos: DocumentData[]): IntervaloUtc[] {
+export function intervalosBloqueosActivos(bloqueos: DocumentData[]): IntervaloUtc[] {
   return intervalosValidos(
     bloqueos
       .filter((datos) => datos.activo === true)
