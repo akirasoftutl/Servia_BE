@@ -1,3 +1,4 @@
+import { SoporteModule } from './soporte/soporte.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -28,6 +29,7 @@ import { UsuariosModule } from './usuarios/usuarios.module.js';
     ReservasModule,
     ClientesNegocioModule,
     LugaresModule,
+    SoporteModule,
   ],
   // Todas las rutas piden un token de Firebase, salvo las marcadas con @Publico().
   // El guard de tipo corre después del de Firebase para ver el usuario ya validado.
