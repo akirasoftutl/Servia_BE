@@ -202,4 +202,37 @@ export class ReservasNegocioController {
   ) {
     return this.reservasNegocioService.cancelar(usuario, id, dto);
   }
+
+  @Patch('negocio/:id/completar')
+  @ApiOperation({
+    summary: 'Marcar una reserva como completada (MVP-27)',
+    description:
+      'Sin cuerpo. Solo el negocio dueño puede completar una Confirmada con inicio <= ahora (RN-46, RN-51). En una transacción guarda estado=completada, completadaEn y actualizadaEn, sin motivo. Usa el estado efectivo: una Pendiente vencida se considera rechazada_vencimiento. Una Completada queda cerrada y no se modifica (RN-54). Devuelve el detalle actualizado.',
+  })
+  @ApiParam({ name: 'id', description: 'Id de la reserva, sin diagonales.' })
+  @ApiOkResponse({
+    description: 'Reserva completada.',
+    type: RespuestaDetalleReservaNegocioDto,
+  })
+  @ApiBadRequestResponse({ description: '400: La reserva no es válida.' })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo negocio (RN-07).',
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: La reserva no existe. Misma respuesta si es de otro negocio (RN-46).',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: La cita todavía no empieza; solo puedes marcar como completada una reserva cuando ya comenzó. / Esta reserva no se puede marcar como completada porque está <estado>.',
+  })
+  async completar(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    return this.reservasNegocioService.completar(usuario, id);
+  }
 }
