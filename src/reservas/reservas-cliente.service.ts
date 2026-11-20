@@ -2,21 +2,53 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
+  NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { FieldValue } from 'firebase-admin/firestore';
-import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import type {
+  DocumentSnapshot,
+  Firestore,
+  Query,
+  QueryDocumentSnapshot,
+  Transaction,
+} from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import { leerDireccion } from '../negocios/direccion.util.js';
+import type { RespuestaDetalleReservaClienteDto } from './dto/respuesta-detalle-reserva-cliente.dto.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import { NotificacionesService } from '../notificaciones/notificaciones.service.js';
+import { evaluarCancelacionCliente } from './cancelacion-cliente.util.js';
 import type { CrearReservaDto } from './dto/crear-reserva.dto.js';
+import type {
+  ListarReservasClienteDto,
+  VistaReservasCliente,
+} from './dto/listar-reservas-cliente.dto.js';
 import type { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
+import type {
+  NegocioReservaClienteDto,
+  ReservaClienteDto,
+  RespuestaReservasClienteDto,
+} from './dto/respuesta-reserva-cliente.dto.js';
+import {
+  estadoEfectivo,
+  ROL_PENDIENTE,
+  servicioDe,
+} from './estado-efectivo.util.js';
+import { fechaAUtc } from './fechas-reserva.util.js';
 import { generarFolio } from './folio.util.js';
 
 /** RN-57: el negocio tiene hasta 2 horas para responder. */
 const PLAZO_RESPUESTA_MS = 2 * 60 * 60 * 1000;
 const INTENTOS_FOLIO = 5;
+
+interface Pagina {
+  documentos: QueryDocumentSnapshot[];
+  siguiente: string | null;
+}
 
 /**
  * Solicitud de reserva del cliente (MVP-18).
@@ -27,13 +59,342 @@ const INTENTOS_FOLIO = 5;
  */
 @Injectable()
 export class ReservasClienteService {
+  private readonly logger = new Logger(ReservasClienteService.name);
+
   /** Generador del folio candidato; las pruebas lo sustituyen. */
   generarFolio: () => string = () => generarFolio();
 
   constructor(
     private readonly firebase: FirebaseService,
     private readonly disponibilidad: DisponibilidadService,
+    private readonly notificaciones: NotificacionesService,
   ) {}
+
+  /** RN-45/RN-49/RN-50: releer y cambiar el estado en la misma transacción. */
+  async cancelar(usuario: UsuarioAutenticado | undefined, id: string) {
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+    const db = this.firebase.firestore();
+    const ref = db.collection('reservas').doc(id);
+    let reservaCancelada: Record<string, unknown> = {};
+    const respuesta = await db.runTransaction(async (tx) => {
+      const snapshot = await tx.get(ref);
+      const datos = snapshot.data() ?? {};
+      // RN-45: misma respuesta para inexistente y ajena, antes de evaluar reglas.
+      if (!snapshot.exists || datos.clienteUid !== clienteUid) {
+        throw new NotFoundException('La reserva no existe.');
+      }
+      const ahora = new Date();
+      const evaluacion = evaluarCancelacionCliente(datos, ahora);
+      if (!evaluacion.cancelable) {
+        throw new ConflictException(evaluacion.mensaje!);
+      }
+      tx.update(ref, {
+        estado: 'cancelada',
+        canceladaPor: 'cliente',
+        canceladaEn: ahora,
+        actualizadaEn: ahora,
+      });
+      reservaCancelada = datos;
+      return {
+        id,
+        folio: typeof datos.folio === 'string' ? datos.folio : '',
+        estado: 'cancelada' as const,
+        canceladaPor: 'cliente' as const,
+        canceladaEn: ahora.toISOString(),
+      };
+    });
+
+    // MVP-29: el negocio recibe el aviso después de la transacción; un fallo
+    // solo se registra en el log y no rompe la cancelación.
+    try {
+      const inicio = fechaAUtc(reservaCancelada.inicio);
+      if (inicio && typeof reservaCancelada.negocioId === 'string') {
+        await this.notificaciones.avisarReservaCanceladaPorCliente({
+          negocioId: reservaCancelada.negocioId,
+          clienteUid,
+          reservaId: id,
+          folio: respuesta.folio,
+          servicioNombre: servicioDe(reservaCancelada.servicio).nombre,
+          inicio,
+        });
+      }
+    } catch (error) {
+      this.logger.error(
+        `No se pudo crear el aviso de cancelación de la reserva ${id}.`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+    return respuesta;
+  }
+
+  /** Detalle propio (RN-45), con vencimiento efectivo al leer (RN-58, D5). */
+  async obtenerDetalle(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<RespuestaDetalleReservaClienteDto> {
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const snapshot = await db.collection('reservas').doc(id).get();
+    if (!snapshot.exists) {
+      throw new NotFoundException('Reserva no encontrada.');
+    }
+    const datos = snapshot.data() ?? {};
+    // RN-45: no revelar si una reserva de otro cliente existe.
+    if (datos.clienteUid !== clienteUid) {
+      throw new NotFoundException('Reserva no encontrada.');
+    }
+
+    const ahora = new Date();
+    const estado = estadoEfectivo(datos, ahora);
+    const cancelacion = evaluarCancelacionCliente(datos, ahora);
+    const negocioId =
+      typeof datos.negocioId === 'string' ? datos.negocioId : '';
+    const negocioSnapshot = negocioId
+      ? await db.collection('negocios').doc(negocioId).get()
+      : null;
+    const negocio = negocioSnapshot?.exists
+      ? (negocioSnapshot.data() ?? {})
+      : {};
+    const mostrarMotivo =
+      estado === 'rechazada' ||
+      (estado === 'cancelada' && datos.canceladaPor === 'negocio');
+
+    return {
+      id: snapshot.id,
+      folio: typeof datos.folio === 'string' ? datos.folio : '',
+      estado,
+      inicio: fechaAUtc(datos.inicio)?.toISOString() ?? '',
+      fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+      venceEn: fechaAUtc(datos.venceEn)?.toISOString() ?? null,
+      servicio: servicioDe(datos.servicio),
+      negocio: {
+        id: negocioId,
+        nombre: typeof negocio.nombre === 'string' ? negocio.nombre : '',
+        direccionTexto: leerDireccion(negocio).direccionTexto,
+        telefono: typeof negocio.telefono === 'string' ? negocio.telefono : '',
+      },
+      observaciones:
+        typeof datos.observaciones === 'string' ? datos.observaciones : null,
+      motivo:
+        mostrarMotivo && typeof datos.motivo === 'string' ? datos.motivo : null,
+      cancelable: cancelacion.cancelable,
+      cancelableHasta: cancelacion.cancelableHasta,
+    };
+  }
+
+  /**
+   * Reservas del cliente autenticado para la pantalla «Mis reservas».
+   *
+   * - Solo lee reservas con `clienteUid` igual al uid del token (RN-45).
+   * - «Próximas»: estado efectivo Pendiente o Confirmada con inicio posterior a
+   *   ahora, de la más cercana a la más lejana.
+   * - «Historial»: todas las demás, de la más reciente a la más antigua.
+   * - Una Pendiente con `venceEn` vencido se devuelve como
+   *   `rechazada_vencimiento` aunque la tarea programada no haya corrido
+   *   (RN-58, D5).
+   */
+  async listar(
+    usuario: UsuarioAutenticado | undefined,
+    filtro: ListarReservasClienteDto,
+  ): Promise<RespuestaReservasClienteDto> {
+    // RN-45: el cliente sale del token, nunca de un parámetro de la petición.
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    const ahora = new Date();
+    const vista = filtro.vista ?? 'proximas';
+    if (vista !== 'proximas' && vista !== 'historial') {
+      throw new BadRequestException(
+        'La vista debe ser "proximas" u "historial".',
+      );
+    }
+
+    const pagina = await this.leerPagina(clienteUid, vista, filtro, ahora);
+    const negocios = await this.cargarNegocios(pagina.documentos);
+
+    return {
+      items: pagina.documentos.map((documento) =>
+        this.aReserva(documento, ahora, negocios),
+      ),
+      siguiente: pagina.siguiente,
+    };
+  }
+
+  /** Construye la consulta sobre el índice clienteUid + inicio de cada vista. */
+  private consulta(
+    clienteUid: string,
+    vista: VistaReservasCliente,
+    ahora: Date,
+  ): Query {
+    let consulta: Query = this.firebase
+      .firestore()
+      .collection('reservas')
+      .where('clienteUid', '==', clienteUid);
+
+    consulta =
+      vista === 'proximas'
+        ? consulta.where('inicio', '>', ahora).orderBy('inicio', 'asc')
+        : consulta.orderBy('inicio', 'desc');
+
+    return consulta;
+  }
+
+  /** Complemento de «próximas»: pasado o con un estado ya resuelto. */
+  private perteneceAVista(
+    documento: QueryDocumentSnapshot,
+    vista: VistaReservasCliente,
+    ahora: Date,
+  ): boolean {
+    const datos = documento.data() ?? {};
+    const estado = estadoEfectivo(datos, ahora);
+    const inicio = fechaAUtc(datos.inicio);
+    const esFutura = inicio !== null && inicio.getTime() > ahora.getTime();
+    const esPendienteOConfirmada =
+      estado === ROL_PENDIENTE || estado === 'confirmada';
+
+    return vista === 'proximas'
+      ? esFutura && esPendienteOConfirmada
+      : !esFutura || !esPendienteOConfirmada;
+  }
+
+  private async leerPagina(
+    clienteUid: string,
+    vista: VistaReservasCliente,
+    filtro: ListarReservasClienteDto,
+    ahora: Date,
+  ): Promise<Pagina> {
+    const cursor = await this.cursorDelCliente(clienteUid, filtro.cursor);
+    let consulta = this.consulta(clienteUid, vista, ahora);
+    if (cursor) {
+      consulta = consulta.startAfter(cursor);
+    }
+
+    // El estado efectivo no se puede consultar en Firestore: se filtra en
+    // memoria leyendo lotes hasta completar la página (RN-58).
+    const documentos: QueryDocumentSnapshot[] = [];
+    while (documentos.length <= filtro.limite) {
+      const faltan = filtro.limite + 1 - documentos.length;
+      const snapshot = await consulta.limit(faltan).get();
+
+      for (const documento of snapshot.docs) {
+        if (this.perteneceAVista(documento, vista, ahora)) {
+          documentos.push(documento);
+          if (documentos.length > filtro.limite) {
+            break;
+          }
+        }
+      }
+
+      if (
+        documentos.length > filtro.limite ||
+        snapshot.docs.length < faltan ||
+        snapshot.docs.length === 0
+      ) {
+        break;
+      }
+
+      consulta = consulta.startAfter(snapshot.docs[snapshot.docs.length - 1]);
+    }
+
+    const pagina = documentos.slice(0, filtro.limite);
+    return {
+      documentos: pagina,
+      siguiente:
+        documentos.length > filtro.limite && pagina.length > 0
+          ? pagina[pagina.length - 1].id
+          : null,
+    };
+  }
+
+  private async cursorDelCliente(
+    clienteUid: string,
+    cursor?: string,
+  ): Promise<DocumentSnapshot | null> {
+    if (cursor === undefined) {
+      return null;
+    }
+
+    const snapshot = await this.firebase
+      .firestore()
+      .collection('reservas')
+      .doc(cursor)
+      .get();
+
+    if (!snapshot.exists || snapshot.data()?.clienteUid !== clienteUid) {
+      throw new BadRequestException(
+        'El cursor no corresponde a una reserva del cliente.',
+      );
+    }
+
+    return snapshot;
+  }
+
+  /** Una sola lectura por negocio distinto de la página (D5). */
+  private async cargarNegocios(
+    documentos: QueryDocumentSnapshot[],
+  ): Promise<Map<string, NegocioReservaClienteDto>> {
+    const ids = [
+      ...new Set(
+        documentos
+          .map((documento) => documento.data()?.negocioId)
+          .filter(
+            (id): id is string => typeof id === 'string' && id.length > 0,
+          ),
+      ),
+    ];
+
+    const negocios = this.firebase.firestore().collection('negocios');
+    const entradas = await Promise.all(
+      ids.map(async (id) => {
+        const snapshot = await negocios.doc(id).get();
+        const datos = snapshot.exists ? (snapshot.data() ?? {}) : {};
+        return [
+          id,
+          {
+            id,
+            nombre: typeof datos.nombre === 'string' ? datos.nombre : '',
+          },
+        ] as const;
+      }),
+    );
+
+    return new Map(entradas);
+  }
+
+  private aReserva(
+    documento: QueryDocumentSnapshot,
+    ahora: Date,
+    negocios: Map<string, NegocioReservaClienteDto>,
+  ): ReservaClienteDto {
+    const datos = documento.data() ?? {};
+    const negocioId =
+      typeof datos.negocioId === 'string' ? datos.negocioId : '';
+
+    return {
+      id: documento.id,
+      folio: typeof datos.folio === 'string' ? datos.folio : '',
+      estado: estadoEfectivo(datos, ahora),
+      inicio: fechaAUtc(datos.inicio)?.toISOString() ?? '',
+      fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+      servicio: servicioDe(datos.servicio),
+      negocio: negocios.get(negocioId) ?? { id: negocioId, nombre: '' },
+    };
+  }
 
   async crear(
     usuario: UsuarioAutenticado | undefined,
@@ -53,8 +414,8 @@ export class ReservasClienteService {
     const db = this.firebase.firestore();
     const reservaRef = db.collection('reservas').doc();
 
-    try {
-      return await db.runTransaction(async (tx) => {
+    const { creada, servicioNombre } = await db
+      .runTransaction(async (tx) => {
         const ahora = new Date();
         const { servicioRef, servicio, fin } =
           await this.disponibilidad.comprobarInicioEnTransaccion(
@@ -97,27 +458,70 @@ export class ReservasClienteService {
         });
 
         return {
-          id: reservaRef.id,
-          folio,
-          estado: 'pendiente' as const,
-          inicio: inicio.toISOString(),
-          fin: fin.toISOString(),
-          precio: servicio.precio,
-          duracionMin: servicio.duracionMin,
-          venceEn: venceEn.toISOString(),
+          creada: {
+            id: reservaRef.id,
+            folio,
+            estado: 'pendiente' as const,
+            inicio: inicio.toISOString(),
+            fin: fin.toISOString(),
+            precio: servicio.precio,
+            duracionMin: servicio.duracionMin,
+            venceEn: venceEn.toISOString(),
+          } satisfies RespuestaReservaCreadaDto,
+          servicioNombre: servicio.nombre,
         };
+      })
+      .catch((error: unknown) => {
+        // Firestore reintenta la transacción unas cuantas veces; si la
+        // contención no se resuelve falla con ABORTED. Para el cliente es un
+        // horario que no pudo apartarse: 409 en lugar de 500.
+        if (esTransaccionAbortada(error)) {
+          throw new ConflictException(
+            'El horario elegido ya no está disponible. Elige otro horario.',
+          );
+        }
+        throw error;
+      });
+
+    // MVP-28: el aviso se crea después de la transacción. Un fallo al crear el
+    // aviso o al mandar el push se registra, pero no cambia la respuesta.
+    try {
+      await this.notificaciones.avisarSolicitudRegistrada({
+        uid: clienteUid,
+        reservaId: creada.id,
+        folio: creada.folio,
+        servicioNombre,
+        inicio,
+        venceEn: new Date(creada.venceEn),
+        negocioId: dto.negocioId,
       });
     } catch (error) {
-      // Firestore reintenta la transacción unas cuantas veces; si la contención
-      // no se resuelve falla con ABORTED. Para el cliente es un horario que no
-      // pudo apartarse: 409 en lugar de 500.
-      if (esTransaccionAbortada(error)) {
-        throw new ConflictException(
-          'El horario elegido ya no está disponible. Elige otro horario.',
-        );
-      }
-      throw error;
+      this.logger.error(
+        `No se pudo crear el aviso al cliente de la reserva ${creada.id}.`,
+        error instanceof Error ? error.stack : undefined,
+      );
     }
+
+    // MVP-29: el negocio recibe la solicitud nueva. También va después de la
+    // transacción y un fallo solo se registra en el log.
+    try {
+      await this.notificaciones.avisarNuevaSolicitud({
+        negocioId: dto.negocioId,
+        clienteUid,
+        reservaId: creada.id,
+        folio: creada.folio,
+        servicioNombre,
+        inicio,
+        venceEn: new Date(creada.venceEn),
+      });
+    } catch (error) {
+      this.logger.error(
+        `No se pudo crear el aviso al negocio de la reserva ${creada.id}.`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+
+    return creada;
   }
 
   /** Busca un folio que ninguna reserva tenga, dentro de la transacción. */

@@ -1,9 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
+  Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { FieldPath } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import type {
   DocumentSnapshot,
   Query,
@@ -11,8 +14,8 @@ import type {
 } from 'firebase-admin/firestore';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import type { CancelarReservaNegocioDto } from './dto/cancelar-reserva-negocio.dto.js';
 import {
-  ESTADOS_RESERVA,
   type EstadoReserva,
   type ListarReservasNegocioDto,
 } from './dto/listar-reservas-negocio.dto.js';
@@ -20,8 +23,25 @@ import type {
   ClienteReservaDto,
   ReservaNegocioDto,
   RespuestaReservasNegocioDto,
-  ServicioReservaDto,
 } from './dto/respuesta-reserva-negocio.dto.js';
+import type {
+  ClienteDetalleReservaDto,
+  RespuestaDetalleReservaNegocioDto,
+} from './dto/respuesta-detalle-reserva-negocio.dto.js';
+import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import { NotificacionesService } from '../notificaciones/notificaciones.service.js';
+import type { RechazarReservaDto } from './dto/rechazar-reserva.dto.js';
+import {
+  type HorarioSemanal,
+  reservaFueraDeHorario,
+} from '../negocios/horario-tiempo.util.js';
+import {
+  calcularSegundosRestantes,
+  estadoEfectivo,
+  ROL_PENDIENTE,
+  ROL_VENCIDA,
+  servicioDe,
+} from './estado-efectivo.util.js';
 import {
   esFechaCalendario,
   fechaAUtc,
@@ -37,9 +57,6 @@ const ESTADOS_NO_PENDIENTES: EstadoReserva[] = [
   'cancelada',
   'completada',
 ];
-
-const ROL_PENDIENTE = 'pendiente';
-const ROL_VENCIDA = 'rechazada_vencimiento';
 
 interface RangoConsulta {
   desde?: Date;
@@ -69,7 +86,17 @@ type FiltroEfectivo = (documento: QueryDocumentSnapshot) => boolean;
  */
 @Injectable()
 export class ReservasNegocioService {
-  constructor(private readonly firebase: FirebaseService) {}
+  private readonly logger = new Logger(ReservasNegocioService.name);
+
+  constructor(
+    private readonly firebase: FirebaseService,
+    private readonly disponibilidad?: DisponibilidadService,
+    private readonly notificaciones?: NotificacionesService,
+  ) {}
+
+  private get disponibilidadService(): DisponibilidadService {
+    return this.disponibilidad ?? new DisponibilidadService(this.firebase);
+  }
 
   async listar(
     usuario: UsuarioAutenticado | undefined,
@@ -114,6 +141,555 @@ export class ReservasNegocioService {
     return this.construirRespuesta(pagina, ahora);
   }
 
+  /**
+   * Consulta el detalle completo de una reserva del negocio autenticado (MVP-23).
+   *
+   * - Solo permite consultar reservas del propio negocio (RN-46).
+   * - Si la reserva no existe o es de otro negocio, responde 404 «Reserva no encontrada.».
+   * - Si el id trae diagonal o es inválido, responde 400 «La reserva no es válida.».
+   * - Incluye estado efectivo (una pendiente vencida viene como rechazada_vencimiento),
+   *   segundosRestantes, servicio (snapshot) y cliente (nombre, teléfono, correo).
+   */
+  async obtenerDetalle(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const snapshot = await this.firebase
+      .firestore()
+      .collection('reservas')
+      .doc(id)
+      .get();
+
+    if (!snapshot.exists) {
+      throw new NotFoundException('Reserva no encontrada.');
+    }
+
+    const datos = snapshot.data() ?? {};
+    if (datos.negocioId !== negocioId) {
+      throw new NotFoundException('Reserva no encontrada.');
+    }
+
+    const ahora = new Date();
+    const estado = estadoEfectivo(datos, ahora);
+    const venceEn = fechaAUtc(datos.venceEn);
+    const segundosRestantes = calcularSegundosRestantes(datos, estado, ahora);
+    const servicio = servicioDe(datos.servicio);
+
+    const clienteUid =
+      typeof datos.clienteUid === 'string' ? datos.clienteUid : '';
+    let cliente: ClienteDetalleReservaDto = {
+      nombre: '',
+      telefono: null,
+      correo: null,
+    };
+
+    if (clienteUid.length > 0) {
+      const usuarioSnapshot = await this.firebase
+        .firestore()
+        .collection('usuarios')
+        .doc(clienteUid)
+        .get();
+      if (usuarioSnapshot.exists) {
+        const datosUsuario = usuarioSnapshot.data() ?? {};
+        cliente = {
+          nombre:
+            typeof datosUsuario.nombre === 'string' ? datosUsuario.nombre : '',
+          telefono:
+            typeof datosUsuario.telefono === 'string'
+              ? datosUsuario.telefono
+              : null,
+          correo:
+            typeof datosUsuario.correo === 'string'
+              ? datosUsuario.correo
+              : null,
+        };
+      }
+    }
+
+    return {
+      id: snapshot.id,
+      folio: typeof datos.folio === 'string' ? datos.folio : '',
+      estado,
+      inicio: fechaAUtc(datos.inicio)?.toISOString() ?? '',
+      fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+      servicio,
+      cliente,
+      venceEn: venceEn?.toISOString() ?? null,
+      segundosRestantes,
+      observaciones:
+        typeof datos.observaciones === 'string' ? datos.observaciones : null,
+      motivo: typeof datos.motivo === 'string' ? datos.motivo : null,
+    };
+  }
+
+  /**
+   * Acepta una solicitud de reserva del negocio autenticado (MVP-24).
+   *
+   * - Solo permite aceptar solicitudes en estado 'pendiente' (RN-49).
+   * - Si la solicitud ya venció por venceEn, responde 409 «La solicitud ya venció y no se puede aceptar ni rechazar.» (RN-59, D5).
+   * - Si está en otro estado, responde 409 «Solo se pueden aceptar o rechazar solicitudes pendientes.» (RN-49, RN-52, RN-53).
+   * - Si la reserva no existe o pertenece a otro negocio, responde 404 «Reserva no encontrada.» (RN-44, RN-46).
+   * - Si el id trae diagonal o es inválido, responde 400 «La reserva no es válida.».
+   * - Verifica que [inicio, fin) siga dentro del horario de atención del negocio con reservaFueraDeHorario (RN-61);
+   *   si no, responde 409 «La reserva ya no está dentro de tu horario de atención. No se puede confirmar.».
+   * - Verifica que no choque con bloqueos activos ni con otra reserva que ocupe horario (RN-56);
+   *   si choca, responde 409 «El horario de esta reserva ya no está disponible. No se puede confirmar.».
+   * - Guarda estado='confirmada', actualizadaEn=ahora y toca actualizadoEn del negocio como candado (RN-40).
+   * - Responde 200 con el detalle actualizado de la reserva (DTO de MVP-23).
+   */
+  async aceptar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const ahora = new Date();
+
+    let aviso:
+      | {
+          uid: string;
+          folio: string;
+          servicioNombre: string;
+          inicio: Date;
+        }
+      | undefined;
+
+    try {
+      aviso = await db.runTransaction(async (tx) => {
+        const reservaRef = db.collection('reservas').doc(id);
+        const snapshot = await tx.get(reservaRef);
+
+        if (!snapshot.exists) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
+
+        const datos = snapshot.data() ?? {};
+        if (datos.negocioId !== negocioId) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
+
+        const estado = estadoEfectivo(datos, ahora);
+        if (estado !== ROL_PENDIENTE) {
+          if (estado === ROL_VENCIDA) {
+            throw new ConflictException(
+              'La solicitud ya venció y no se puede aceptar ni rechazar.',
+            );
+          }
+          throw new ConflictException(
+            'Solo se pueden aceptar o rechazar solicitudes pendientes.',
+          );
+        }
+
+        const negocioRef = db.collection('negocios').doc(negocioId);
+        const negocioDoc = await tx.get(negocioRef);
+        const datosNegocio = negocioDoc.exists ? (negocioDoc.data() ?? {}) : {};
+        const zonaHoraria = normalizarZonaHoraria(
+          datosNegocio.zonaHoraria as string | undefined,
+        );
+
+        const inicio = fechaAUtc(datos.inicio);
+        const fin = fechaAUtc(datos.fin);
+        if (!inicio || !fin) {
+          throw new BadRequestException('La reserva no tiene fechas válidas.');
+        }
+
+        const horarioDoc = await tx.get(
+          negocioRef.collection('horario').doc('semana'),
+        );
+        const datosHorario = (
+          horarioDoc.exists ? (horarioDoc.data() ?? {}) : {}
+        ) as HorarioSemanal;
+
+        if (reservaFueraDeHorario(inicio, fin, datosHorario, zonaHoraria)) {
+          throw new ConflictException(
+            'La reserva ya no está dentro de tu horario de atención. No se puede confirmar.',
+          );
+        }
+
+        await this.disponibilidadService.comprobarHorarioDisponibleParaAceptar(
+          tx,
+          db,
+          negocioId,
+          id,
+          inicio,
+          fin,
+          zonaHoraria,
+          ahora,
+        );
+
+        tx.update(reservaRef, {
+          estado: 'confirmada',
+          actualizadaEn: ahora,
+        });
+
+        tx.update(negocioRef, {
+          actualizadoEn: FieldValue.serverTimestamp(),
+        });
+
+        return {
+          uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
+          folio: typeof datos.folio === 'string' ? datos.folio : '',
+          servicioNombre: servicioDe(datos.servicio).nombre,
+          inicio,
+        };
+      });
+    } catch (error) {
+      if (esTransaccionAbortada(error)) {
+        throw new ConflictException(
+          'El horario elegido ya no está disponible. Elige otro horario.',
+        );
+      }
+      throw error;
+    }
+
+    // MVP-28: el aviso se crea después de la transacción y no rompe la operación.
+    if (this.notificaciones && aviso?.uid) {
+      try {
+        await this.notificaciones.avisarReservaConfirmada({
+          uid: aviso.uid,
+          reservaId: id,
+          folio: aviso.folio,
+          servicioNombre: aviso.servicioNombre,
+          inicio: aviso.inicio,
+          negocioId,
+        });
+      } catch (error) {
+        this.logger.error(
+          `No se pudo crear el aviso de confirmación de la reserva ${id}.`,
+          error instanceof Error ? error.stack : undefined,
+        );
+      }
+    }
+
+    return this.obtenerDetalle(usuario, id);
+  }
+
+  /**
+   * Rechaza una solicitud de reserva del negocio autenticado con un motivo obligatorio (MVP-24).
+   *
+   * - Solo permite rechazar solicitudes en estado 'pendiente' (RN-49).
+   * - Si la solicitud ya venció por venceEn, responde 409 «La solicitud ya venció y no se puede aceptar ni rechazar.» (RN-59, D5).
+   * - Si está en otro estado, responde 409 «Solo se pueden aceptar o rechazar solicitudes pendientes.» (RN-49, RN-52, RN-53).
+   * - Si la reserva no existe o pertenece a otro negocio, responde 404 «Reserva no encontrada.» (RN-44, RN-46).
+   * - Si el id trae diagonal o es inválido, responde 400 «La reserva no es válida.».
+   * - Motivo obligatorio de 1 a 500 caracteres (RN-56).
+   * - Guarda estado='rechazada', motivo y actualizadaEn=ahora. El horario se libera (RN-41, D2).
+   * - Responde 200 con el detalle actualizado de la reserva (DTO de MVP-23).
+   */
+  async rechazar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+    dto: RechazarReservaDto,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const motivo = dto?.motivo?.trim();
+    if (!motivo) {
+      throw new BadRequestException('El motivo es obligatorio.');
+    }
+    if (motivo.length < 20) {
+      throw new BadRequestException(
+        'El motivo debe tener al menos 20 caracteres.',
+      );
+    }
+    if (motivo.length > 500) {
+      throw new BadRequestException(
+        'El motivo no puede exceder los 500 caracteres.',
+      );
+    }
+
+    const db = this.firebase.firestore();
+    const ahora = new Date();
+
+    let aviso:
+      | {
+          uid: string;
+          folio: string;
+          servicioNombre: string;
+        }
+      | undefined;
+
+    try {
+      aviso = await db.runTransaction(async (tx) => {
+        const reservaRef = db.collection('reservas').doc(id);
+        const snapshot = await tx.get(reservaRef);
+
+        if (!snapshot.exists) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
+
+        const datos = snapshot.data() ?? {};
+        if (datos.negocioId !== negocioId) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
+
+        const estado = estadoEfectivo(datos, ahora);
+        if (estado !== ROL_PENDIENTE) {
+          if (estado === ROL_VENCIDA) {
+            throw new ConflictException(
+              'La solicitud ya venció y no se puede aceptar ni rechazar.',
+            );
+          }
+          throw new ConflictException(
+            'Solo se pueden aceptar o rechazar solicitudes pendientes.',
+          );
+        }
+
+        tx.update(reservaRef, {
+          estado: 'rechazada',
+          motivo,
+          actualizadaEn: ahora,
+        });
+
+        return {
+          uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
+          folio: typeof datos.folio === 'string' ? datos.folio : '',
+          servicioNombre: servicioDe(datos.servicio).nombre,
+        };
+      });
+    } catch (error) {
+      if (esTransaccionAbortada(error)) {
+        throw new ConflictException(
+          'El horario elegido ya no está disponible. Elige otro horario.',
+        );
+      }
+      throw error;
+    }
+
+    // MVP-28: el aviso se crea después de la transacción y no rompe la operación.
+    if (this.notificaciones && aviso?.uid) {
+      try {
+        await this.notificaciones.avisarReservaRechazada({
+          uid: aviso.uid,
+          reservaId: id,
+          folio: aviso.folio,
+          servicioNombre: aviso.servicioNombre,
+          motivo,
+        });
+      } catch (error) {
+        this.logger.error(
+          `No se pudo crear el aviso de rechazo de la reserva ${id}.`,
+          error instanceof Error ? error.stack : undefined,
+        );
+      }
+    }
+
+    return this.obtenerDetalle(usuario, id);
+  }
+
+  /**
+   * Cancela una reserva confirmada del negocio autenticado (MVP-26).
+   *
+   * - Solo permite cancelar reservas en estado 'confirmada' (RN-50).
+   * - Una solicitud 'pendiente' debe rechazarse en lugar de cancelarse.
+   * - Si la cita ya comenzó, responde 409.
+   * - Solo permite cancelar reservas del propio negocio (RN-46).
+   * - Motivo obligatorio de 1 a 500 caracteres (D4).
+   */
+  async cancelar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+    dto: CancelarReservaNegocioDto,
+  ) {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const motivo = dto?.motivo?.trim();
+    if (!motivo) {
+      throw new BadRequestException('El motivo es obligatorio.');
+    }
+    if (motivo.length < 20) {
+      throw new BadRequestException(
+        'El motivo debe tener al menos 20 caracteres.',
+      );
+    }
+    if (motivo.length > 500) {
+      throw new BadRequestException(
+        'El motivo no puede exceder los 500 caracteres.',
+      );
+    }
+
+    const db = this.firebase.firestore();
+    const reservaRef = db.collection('reservas').doc(id);
+
+    const { resultado, aviso } = await db.runTransaction(async (transaction) => {
+      const documento = await transaction.get(reservaRef);
+      const datos = documento.data() ?? {};
+
+      if (!documento.exists || datos.negocioId !== negocioId) {
+        throw new NotFoundException('Reserva no encontrada.');
+      }
+
+      const ahora = new Date();
+      const estado = estadoEfectivo(datos, ahora);
+
+      if (estado === ROL_PENDIENTE) {
+        throw new ConflictException(
+          'Las solicitudes pendientes no se cancelan: recházala.',
+        );
+      }
+      if (estado !== 'confirmada') {
+        throw new ConflictException(
+          `Esta reserva ya no se puede cancelar porque está ${estado}.`,
+        );
+      }
+
+      const inicio = fechaAUtc(datos.inicio);
+      if (!inicio || inicio.getTime() <= ahora.getTime()) {
+        throw new ConflictException(
+          'La cita ya comenzó; esta reserva ya no se puede cancelar.',
+        );
+      }
+
+      transaction.update(reservaRef, {
+        estado: 'cancelada',
+        motivo,
+        canceladaPor: 'negocio',
+        canceladaEn: ahora,
+        actualizadaEn: ahora,
+      });
+
+      const folio = typeof datos.folio === 'string' ? datos.folio : '';
+      return {
+        resultado: {
+          id,
+          folio,
+          estado: 'cancelada',
+          motivo,
+          canceladaPor: 'negocio',
+          canceladaEn: ahora.toISOString(),
+        },
+        aviso: {
+          uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
+          folio,
+          servicioNombre: servicioDe(datos.servicio).nombre,
+          inicio,
+        },
+      };
+    });
+
+    // MVP-28: el aviso se crea después de la transacción y no rompe la operación.
+    if (this.notificaciones && aviso.uid) {
+      try {
+        await this.notificaciones.avisarReservaCanceladaPorNegocio({
+          uid: aviso.uid,
+          reservaId: id,
+          folio: aviso.folio,
+          servicioNombre: aviso.servicioNombre,
+          inicio: aviso.inicio,
+          motivo,
+          negocioId,
+        });
+      } catch (error) {
+        this.logger.error(
+          `No se pudo crear el aviso de cancelación de la reserva ${id}.`,
+          error instanceof Error ? error.stack : undefined,
+        );
+      }
+    }
+
+    return resultado;
+  }
+
+  /** RN-46/RN-51/RN-54: solo el dueño completa una Confirmada ya iniciada. */
+  async completar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+  ): Promise<RespuestaDetalleReservaNegocioDto> {
+    const negocioId = usuario?.uid;
+    if (!negocioId) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const reservaRef = db.collection('reservas').doc(id);
+    return db.runTransaction(async (transaction) => {
+      const documento = await transaction.get(reservaRef);
+      const datos = documento.data() ?? {};
+      // Misma respuesta antes de evaluar el estado de una reserva ajena (RN-46).
+      if (!documento.exists || datos.negocioId !== negocioId) {
+        throw new NotFoundException('La reserva no existe.');
+      }
+      const ahora = new Date();
+      const estado = estadoEfectivo(datos, ahora);
+      if (estado !== 'confirmada') {
+        throw new ConflictException(
+          `Esta reserva no se puede marcar como completada porque está ${estado}.`,
+        );
+      }
+      const inicio = fechaAUtc(datos.inicio);
+      if (!inicio || inicio.getTime() > ahora.getTime()) {
+        throw new ConflictException(
+          'La cita todavía no empieza; solo puedes marcar como completada una reserva cuando ya comenzó.',
+        );
+      }
+
+      const clienteUid =
+        typeof datos.clienteUid === 'string' ? datos.clienteUid : '';
+      const clienteDoc = clienteUid
+        ? await transaction.get(db.collection('usuarios').doc(clienteUid))
+        : undefined;
+      const cliente = clienteDoc?.data() ?? {};
+      transaction.update(reservaRef, {
+        estado: 'completada',
+        completadaEn: ahora,
+        actualizadaEn: ahora,
+      });
+      return {
+        id,
+        folio: typeof datos.folio === 'string' ? datos.folio : '',
+        estado: 'completada',
+        inicio: inicio.toISOString(),
+        fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
+        servicio: servicioDe(datos.servicio),
+        cliente: {
+          nombre: typeof cliente.nombre === 'string' ? cliente.nombre : '',
+          telefono:
+            typeof cliente.telefono === 'string' ? cliente.telefono : null,
+          correo: typeof cliente.correo === 'string' ? cliente.correo : null,
+        },
+        venceEn: fechaAUtc(datos.venceEn)?.toISOString() ?? null,
+        segundosRestantes: null,
+        observaciones:
+          typeof datos.observaciones === 'string' ? datos.observaciones : null,
+        motivo: typeof datos.motivo === 'string' ? datos.motivo : null,
+      };
+    });
+  }
+
   private async leerSimple(
     negocioId: string,
     estados: EstadoReserva[],
@@ -131,7 +707,7 @@ export class ReservasNegocioService {
     const filtroEfectivo =
       estadoBuscado === ROL_PENDIENTE || estadoBuscado === ROL_VENCIDA
         ? (documento: QueryDocumentSnapshot) =>
-            this.estadoEfectivo(documento.data(), ahora) === estadoBuscado
+            estadoEfectivo(documento.data(), ahora) === estadoBuscado
         : undefined;
 
     return this.leerPagina(consulta, filtro.limite, filtroEfectivo);
@@ -178,7 +754,7 @@ export class ReservasNegocioService {
         consultaPendientes,
         filtro.limite + 1,
         (documento) =>
-          this.estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE,
+          estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE,
       );
       documentos.push(...pendientes.documentos);
     }
@@ -201,7 +777,7 @@ export class ReservasNegocioService {
         consultaResto,
         faltan,
         (documento) =>
-          this.estadoEfectivo(documento.data(), ahora) !== ROL_PENDIENTE,
+          estadoEfectivo(documento.data(), ahora) !== ROL_PENDIENTE,
       );
       documentos.push(...resto.documentos);
     }
@@ -212,7 +788,7 @@ export class ReservasNegocioService {
       const posicion: CursorPorDefecto = {
         negocioId,
         fase:
-          this.estadoEfectivo(ultimo.data(), ahora) === ROL_PENDIENTE
+          estadoEfectivo(ultimo.data(), ahora) === ROL_PENDIENTE
             ? 'pendiente'
             : 'resto',
         inicio: fechaAUtc(ultimo.data().inicio)!.toISOString(),
@@ -262,7 +838,7 @@ export class ReservasNegocioService {
     return {
       negocioId,
       fase:
-        this.estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE
+        estadoEfectivo(documento.data(), ahora) === ROL_PENDIENTE
           ? 'pendiente'
           : 'resto',
       inicio: inicio.toISOString(),
@@ -470,12 +1046,10 @@ export class ReservasNegocioService {
     clientes: Map<string, ClienteReservaDto>,
   ): ReservaNegocioDto {
     const datos = documento.data() ?? {};
-    const estadoAlmacenado =
-      typeof datos.estado === 'string' ? datos.estado : '';
     const venceEn = fechaAUtc(datos.venceEn);
-    const estado = this.estadoEfectivo(datos, ahora);
+    const estado = estadoEfectivo(datos, ahora);
 
-    const servicio = this.servicioDe(datos.servicio);
+    const servicio = servicioDe(datos.servicio);
     const clienteUid =
       typeof datos.clienteUid === 'string' ? datos.clienteUid : '';
 
@@ -488,46 +1062,12 @@ export class ReservasNegocioService {
       servicio,
       cliente: clientes.get(clienteUid) ?? { nombre: '', telefono: null },
       venceEn: venceEn?.toISOString() ?? null,
-      segundosRestantes:
-        estado === ROL_PENDIENTE && venceEn
-          ? Math.max(0, Math.ceil((venceEn.getTime() - ahora.getTime()) / 1000))
-          : estado === ROL_VENCIDA && estadoAlmacenado === ROL_PENDIENTE
-            ? 0
-            : null,
+      segundosRestantes: calcularSegundosRestantes(datos, estado, ahora),
     };
   }
-
-  private estadoEfectivo(datos: unknown, ahora: Date): EstadoReserva {
-    const reserva =
-      typeof datos === 'object' && datos !== null
-        ? (datos as Record<string, unknown>)
-        : {};
-    const estado = reserva.estado;
-
-    if (estado === ROL_PENDIENTE) {
-      const venceEn = fechaAUtc(reserva.venceEn);
-      if (venceEn && venceEn.getTime() <= ahora.getTime()) {
-        return ROL_VENCIDA;
-      }
-      return ROL_PENDIENTE;
-    }
-
-    return ESTADOS_RESERVA.includes(estado as EstadoReserva)
-      ? (estado as EstadoReserva)
-      : ROL_PENDIENTE;
-  }
-
-  private servicioDe(valor: unknown): ServicioReservaDto {
-    const servicio =
-      typeof valor === 'object' && valor !== null
-        ? (valor as Record<string, unknown>)
-        : {};
-    return {
-      id: typeof servicio.id === 'string' ? servicio.id : '',
-      nombre: typeof servicio.nombre === 'string' ? servicio.nombre : '',
-      precio: typeof servicio.precio === 'number' ? servicio.precio : null,
-      duracionMin:
-        typeof servicio.duracionMin === 'number' ? servicio.duracionMin : null,
-    };
-  }
+}
+/** Código gRPC ABORTED (10) con el que Firestore agota los reintentos. */
+function esTransaccionAbortada(error: unknown): boolean {
+  const codigo = (error as { code?: unknown } | null)?.code;
+  return codigo === 10 || codigo === 'aborted' || codigo === 'ABORTED';
 }

@@ -92,7 +92,7 @@ El documento utiliza como ID el mismo `uid` entregado por Firebase Authenticatio
 
 Subcolección para almacenar tokens de Firebase Cloud Messaging asociados con un usuario.
 
-El ID del documento puede ser un identificador seguro derivado del token; el token real se guarda como campo.
+El ID del documento es el **SHA-256 del token en hexadecimal**; el token real se guarda como campo. Así el token no aparece en la ruta del documento y el mismo token produce siempre el mismo id.
 
 ### Campos
 
@@ -117,6 +117,15 @@ El ID del documento puede ser un identificador seguro derivado del token; el tok
 ```
 
 La API utiliza estos documentos para enviar notificaciones push mediante Firebase Cloud Messaging.
+
+### Reglas
+
+- Registrar el mismo token otra vez es idempotente: conserva `creadoEn` y solo refresca `actualizadoEn` (y lo vuelve a activar si estaba inactivo).
+- Un token solo pertenece a un usuario a la vez. Si se registra un token que estaba activo en otra cuenta, se marca `activo: false` en la cuenta anterior.
+- Al cerrar sesión, la app llama a `DELETE /notificaciones/tokens` y el token queda con `activo: false`.
+- Los tokens que FCM rechaza como no registrados o inválidos también se marcan con `activo: false`.
+- El push usa `notification { title, body }` para que Android lo muestre con la app cerrada y `data { tipo, reservaId, notificacionId }` para que la app navegue al detalle.
+- En los tokens de plataforma `web`, el push del negocio incluye además `webpush.notification.icon: "/pwa-192x192.png"` (MVP-29). Los tokens nativos ignoran esa configuración.
 
 ---
 
@@ -447,9 +456,9 @@ Cuando `venceEn` pasa:
 }
 ```
 
-El horario se libera y el cliente recibe el aviso `RESERVA_VENCIDA` (MVP-25).
+El horario se libera. El aviso `RESERVA_VENCIDA` al cliente corresponde a MVP-28.
 
-La tarea programada de la API revisa cada minuto las pendientes vencidas (`estado == "pendiente"` y `venceEn <= ahora`) y la API también debe comprobar `venceEn` al consultar o intentar confirmar una reserva, para evitar depender únicamente de la tarea programada.
+La tarea programada de la API revisa cada minuto las pendientes vencidas (`estado == "pendiente"` y `venceEn <= ahora`) y la API también debe comprobar `venceEn` al consultar o intentar confirmar una reserva, para evitar depender únicamente de la tarea programada. Con `VENCIMIENTO_AUTOMATICO=false` la tarea no corre; el respaldo de las lecturas sigue aplicándose.
 
 ### No traslapes
 
@@ -498,6 +507,8 @@ Representa una notificación asociada a un usuario.
 | `RESERVA_CANCELADA_CLIENTE` | Negocio | El cliente retiró o canceló una reserva (MVP-21, MVP-29) |
 
 Para un negocio, `uid` es el `uid` del dueño, que también es el ID del negocio.
+
+Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea o cancela igual y el aviso sigue disponible en `GET /notificaciones`. Cada negocio solo recibe los avisos de sus propias reservas (RN-46).
 
 La API crea las notificaciones y envía el push correspondiente mediante FCM.
 
@@ -647,7 +658,9 @@ firestore.indexes.json
 | `reservas` | `clienteUid ASC`, `inicio DESC` | Reservas del cliente |
 | `reservas` | `negocioId ASC`, `estado ASC`, `inicio ASC` | Reservas del negocio por estado |
 | `reservas` | `estado ASC`, `venceEn ASC` | Pendientes vencidas |
+| `reservas` | `negocioId ASC`, `estado ASC`, `venceEn ASC` | Pendientes vigentes del negocio (resumen) |
 | `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
+| `tokens` (grupo de colecciones) | `token ASC` (`COLLECTION_GROUP`) | Buscar el token en todos los usuarios para que pertenezca a uno solo |
 | `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
 | `negocios` | `visible ASC`, `categoriaId ASC`, `nombre ASC` | Lista filtrada por categoría |
 | `negocios` | `visible ASC`, `palabrasClave CONTAINS`, `nombre ASC` | Búsqueda por palabra |

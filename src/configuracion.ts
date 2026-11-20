@@ -1,10 +1,15 @@
 export interface Configuracion {
   puerto: number;
   corsOrigenes: string[];
+  vencimientoAutomatico: boolean;
   firebase: {
     projectId?: string;
     clientEmail?: string;
     privateKey?: string;
+  };
+  // Llave de Google Places API (New) para autocompletar el domicilio (Servia_BE#61).
+  googlePlaces: {
+    apiKey?: string;
   };
 }
 
@@ -16,11 +21,17 @@ export default (): Configuracion => ({
     .split(',')
     .map((origen) => origen.trim())
     .filter(Boolean),
+  // Con VENCIMIENTO_AUTOMATICO=false la tarea programada no corre (MVP-25).
+  vencimientoAutomatico: process.env.VENCIMIENTO_AUTOMATICO !== 'false',
   firebase: {
     projectId: process.env.FIREBASE_PROJECT_ID || undefined,
     clientEmail: process.env.FIREBASE_CLIENT_EMAIL || undefined,
     // En el .env la llave va en una sola línea con "\n"; aquí se convierten en saltos reales.
     privateKey:
       process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n') || undefined,
+  },
+  // Puede faltar: la API arranca y solo GET /lugares/autocompletar responde 503.
+  googlePlaces: {
+    apiKey: process.env.GOOGLE_PLACES_API_KEY?.trim() || undefined,
   },
 });
