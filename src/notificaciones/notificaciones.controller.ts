@@ -9,9 +9,11 @@ import {
   Patch,
   Post,
   Query,
+  Put,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiForbiddenResponse,
   ApiBearerAuth,
   ApiNoContentResponse,
   ApiNotFoundResponse,
@@ -20,8 +22,9 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { UsuarioActual } from '../comun/auth/decoradores.js';
+import { SoloNegocio, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
+import { PreferenciasNotificacionesDto } from './dto/preferencias-notificaciones.dto.js';
 import { EliminarTokenDto } from './dto/eliminar-token.dto.js';
 import { ListarNotificacionesDto } from './dto/listar-notificaciones.dto.js';
 import { RegistrarTokenDto } from './dto/registrar-token.dto.js';
@@ -35,9 +38,47 @@ import { NotificacionesService } from './notificaciones.service.js';
 @ApiBearerAuth()
 @Controller('notificaciones')
 export class NotificacionesController {
-  constructor(
-    private readonly notificacionesService: NotificacionesService,
-  ) {}
+  constructor(private readonly notificacionesService: NotificacionesService) {}
+
+  @Get('preferencias')
+  @SoloNegocio()
+  @ApiOperation({
+    summary: 'Consultar mis preferencias push (HU-N109)',
+    description:
+      'Ambas están activadas por defecto. Solo afecta al push; los avisos de bandeja siempre se crean.',
+  })
+  @ApiOkResponse({ type: PreferenciasNotificacionesDto })
+  @ApiUnauthorizedResponse({
+    description: 'Falta token de sesión o es inválido.',
+  })
+  @ApiForbiddenResponse({ description: 'Solo cuentas de negocio.' })
+  obtenerPreferencias(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+  ) {
+    return this.notificacionesService.obtenerPreferencias(usuario);
+  }
+
+  @Put('preferencias')
+  @SoloNegocio()
+  @ApiOperation({
+    summary: 'Guardar mis preferencias push (HU-N109)',
+    description:
+      'Reemplaza ambos booleanos de la cuenta del token. No admite uid ni campos adicionales.',
+  })
+  @ApiOkResponse({ type: PreferenciasNotificacionesDto })
+  @ApiBadRequestResponse({
+    description: 'Se requieren ambos booleanos, sin campos adicionales.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Falta token de sesión o es inválido.',
+  })
+  @ApiForbiddenResponse({ description: 'Solo cuentas de negocio.' })
+  guardarPreferencias(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Body() dto: PreferenciasNotificacionesDto,
+  ) {
+    return this.notificacionesService.guardarPreferencias(usuario, dto);
+  }
 
   @Post('tokens')
   @HttpCode(HttpStatus.NO_CONTENT)

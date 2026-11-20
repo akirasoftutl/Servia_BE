@@ -17,6 +17,7 @@ import {
   fechaAUtc,
   normalizarZonaHoraria,
 } from '../reservas/fechas-reserva.util.js';
+import type { PreferenciasNotificacionesDto } from './dto/preferencias-notificaciones.dto.js';
 import type { EliminarTokenDto } from './dto/eliminar-token.dto.js';
 import type { ListarNotificacionesDto } from './dto/listar-notificaciones.dto.js';
 import type { RegistrarTokenDto } from './dto/registrar-token.dto.js';
@@ -80,8 +81,7 @@ export interface AvisoReservaVencida {
   servicioNombre: string;
 }
 
-export interface AvisoReservaCanceladaPorNegocio
-  extends AvisoReservaConfirmada {
+export interface AvisoReservaCanceladaPorNegocio extends AvisoReservaConfirmada {
   motivo: string;
 }
 
@@ -123,6 +123,38 @@ export class NotificacionesService {
   private readonly logger = new Logger(NotificacionesService.name);
 
   constructor(private readonly firebase: FirebaseService) {}
+
+  // HU-N109, RN-06/RN-46: la ruta se deriva exclusivamente del token.
+  private preferenciasDe(uid: string) {
+    return this.firebase
+      .firestore()
+      .collection('usuarios')
+      .doc(uid)
+      .collection('preferencias')
+      .doc('notificaciones');
+  }
+
+  async obtenerPreferencias(
+    usuario: UsuarioAutenticado | undefined,
+  ): Promise<PreferenciasNotificacionesDto> {
+    const datos = (await this.preferenciasDe(this.uidDe(usuario)).get()).data();
+    return {
+      nuevaSolicitud: datos?.nuevaSolicitud !== false,
+      reservaCancelada: datos?.reservaCancelada !== false,
+    };
+  }
+
+  async guardarPreferencias(
+    usuario: UsuarioAutenticado | undefined,
+    dto: PreferenciasNotificacionesDto,
+  ): Promise<PreferenciasNotificacionesDto> {
+    const preferencias = {
+      nuevaSolicitud: dto.nuevaSolicitud,
+      reservaCancelada: dto.reservaCancelada,
+    };
+    await this.preferenciasDe(this.uidDe(usuario)).set(preferencias);
+    return preferencias;
+  }
 
   /** Guarda el token del usuario; el id es el SHA-256 del token en hexadecimal. */
   async registrarToken(
@@ -310,6 +342,22 @@ export class NotificacionesService {
         creadaEn: new Date(),
       });
 
+      // La bandeja siempre se crea antes de consultar la preferencia de push (D9).
+      if (
+        datos.tipo === 'NUEVA_SOLICITUD' ||
+        datos.tipo === 'RESERVA_CANCELADA_CLIENTE'
+      ) {
+        const preferencias = await this.obtenerPreferencias({
+          uid: datos.uid,
+          tipo: 'negocio',
+        });
+        if (
+          datos.tipo === 'NUEVA_SOLICITUD'
+            ? !preferencias.nuevaSolicitud
+            : !preferencias.reservaCancelada
+        )
+          return;
+      }
       await this.enviarPush(datos.uid, referencia.id, datos);
     } catch (error) {
       this.logger.error(
@@ -340,9 +388,7 @@ export class NotificacionesService {
   }
 
   /** Aviso al cliente cuando el negocio confirma su reserva (MVP-24). */
-  async avisarReservaConfirmada(
-    datos: AvisoReservaConfirmada,
-  ): Promise<void> {
+  async avisarReservaConfirmada(datos: AvisoReservaConfirmada): Promise<void> {
     const zonaHoraria = await this.zonaHorariaDelNegocio(datos.negocioId);
     await this.notificar({
       uid: datos.uid,
@@ -359,9 +405,7 @@ export class NotificacionesService {
   }
 
   /** Aviso al cliente cuando el negocio rechaza su solicitud (MVP-24). */
-  async avisarReservaRechazada(
-    datos: AvisoReservaRechazada,
-  ): Promise<void> {
+  async avisarReservaRechazada(datos: AvisoReservaRechazada): Promise<void> {
     await this.notificar({
       uid: datos.uid,
       tipo: 'RESERVA_RECHAZADA',
@@ -488,8 +532,7 @@ export class NotificacionesService {
         const datosToken = documento.data();
         return {
           id: documento.id,
-          token:
-            typeof datosToken?.token === 'string' ? datosToken.token : '',
+          token: typeof datosToken?.token === 'string' ? datosToken.token : '',
           plataforma:
             typeof datosToken?.plataforma === 'string'
               ? datosToken.plataforma
