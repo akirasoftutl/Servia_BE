@@ -2,6 +2,7 @@
 import type { ConfigService } from '@nestjs/config';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
+import type { NotificacionesService } from '../notificaciones/notificaciones.service.js';
 import { VencimientoReservasService } from './vencimiento-reservas.service.js';
 
 type Dato = Record<string, unknown>;
@@ -196,7 +197,15 @@ function preparar(reservas: ReservaFalsa[], habilitado = true) {
       clave === 'vencimientoAutomatico' ? habilitado : undefined,
     ),
   } as unknown as ConfigService;
-  return { servicio: new VencimientoReservasService(firebase, config), db };
+  const avisarReservaVencida = vi.fn().mockResolvedValue(undefined);
+  const notificaciones = {
+    avisarReservaVencida,
+  } as unknown as NotificacionesService;
+  return {
+    servicio: new VencimientoReservasService(firebase, config, notificaciones),
+    db,
+    avisarReservaVencida,
+  };
 }
 
 const ahora = new Date('2026-11-02T12:00:00.000Z');
@@ -322,5 +331,54 @@ describe('VencimientoReservasService (MVP-25)', () => {
     expect(error).toHaveBeenCalledWith(
       expect.stringContaining('Firebase no está configurado.'),
     );
+  });
+
+  it('MVP-28: al vencer una reserva avisa al cliente tras la transacción', async () => {
+    const { servicio, avisarReservaVencida } = preparar([
+      reserva('r1', {
+        clienteUid: 'c1',
+        folio: 'SRV-7KQ2MX',
+        servicio: { id: 's1', nombre: 'Corte', precio: 150, duracionMin: 60 },
+      }),
+    ]);
+
+    expect(await servicio.vencerPendientes(ahora)).toBe(1);
+    expect(avisarReservaVencida).toHaveBeenCalledWith({
+      uid: 'c1',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+    });
+  });
+
+  it('MVP-28: si falla el aviso al vencer, la reserva igual se vence', async () => {
+    const { servicio, db, avisarReservaVencida } = preparar([
+      reserva('r1', {
+        clienteUid: 'c1',
+        folio: 'SRV-7KQ2MX',
+        servicio: { id: 's1', nombre: 'Corte', precio: 150, duracionMin: 60 },
+      }),
+    ]);
+    avisarReservaVencida.mockRejectedValueOnce(new Error('FCM caído'));
+
+    expect(await servicio.vencerPendientes(ahora)).toBe(1);
+    expect(db.reservas.get('r1')?.datos.estado).toBe('rechazada_vencimiento');
+  });
+
+  it('MVP-28 control negativo: no avisa si la reserva ya cambió de estado antes de vencer', async () => {
+    const { servicio, db, avisarReservaVencida } = preparar([
+      reserva('r1', {
+        clienteUid: 'c1',
+        folio: 'SRV-7KQ2MX',
+        servicio: { id: 's1', nombre: 'Corte', precio: 150, duracionMin: 60 },
+      }),
+    ]);
+    db.antesDeLeerLote = () => {
+      const actual = db.reservas.get('r1')!;
+      actual.datos = { ...actual.datos, estado: 'confirmada' };
+    };
+
+    expect(await servicio.vencerPendientes(ahora)).toBe(0);
+    expect(avisarReservaVencida).not.toHaveBeenCalled();
   });
 });

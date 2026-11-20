@@ -7,7 +7,12 @@ import type {
   QueryDocumentSnapshot,
 } from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
-import { ROL_PENDIENTE, ROL_VENCIDA } from './estado-efectivo.util.js';
+import { NotificacionesService } from '../notificaciones/notificaciones.service.js';
+import {
+  ROL_PENDIENTE,
+  ROL_VENCIDA,
+  servicioDe,
+} from './estado-efectivo.util.js';
 import { fechaAUtc } from './fechas-reserva.util.js';
 
 /** Tamaño de cada lote de la consulta de pendientes vencidas. */
@@ -30,6 +35,7 @@ export class VencimientoReservasService {
   constructor(
     private readonly firebase: FirebaseService,
     config: ConfigService,
+    private readonly notificaciones?: NotificacionesService,
   ) {
     // VENCIMIENTO_AUTOMATICO=false apaga la tarea programada (MVP-25).
     this.habilitado = config.get<boolean>('vencimientoAutomatico') ?? true;
@@ -115,10 +121,10 @@ export class VencimientoReservasService {
   ): Promise<boolean> {
     const db = this.firebase.firestore();
 
-    return db.runTransaction(async (transaccion) => {
+    const aviso = await db.runTransaction(async (transaccion) => {
       const snapshot = await transaccion.get(referencia);
       if (!snapshot.exists) {
-        return false;
+        return null;
       }
 
       const datos = snapshot.data() ?? {};
@@ -128,15 +134,38 @@ export class VencimientoReservasService {
         venceEn === null ||
         venceEn.getTime() > ahora.getTime()
       ) {
-        return false;
+        return null;
       }
 
       transaccion.update(referencia, {
         estado: ROL_VENCIDA,
         actualizadaEn: ahora,
       });
-      return true;
+
+      return {
+        uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
+        reservaId: referencia.id,
+        folio: typeof datos.folio === 'string' ? datos.folio : '',
+        servicioNombre: servicioDe(datos.servicio).nombre,
+      };
     });
+
+    if (!aviso) {
+      return false;
+    }
+
+    // MVP-28: el aviso se crea después de la transacción y no revierte el vencimiento.
+    if (this.notificaciones && aviso.uid) {
+      try {
+        await this.notificaciones.avisarReservaVencida(aviso);
+      } catch (error) {
+        this.logger.error(
+          `No se pudo crear el aviso de vencimiento de la reserva '${referencia.id}': ${this.mensajeDeError(error)}`,
+        );
+      }
+    }
+
+    return true;
   }
 
   private mensajeDeError(error: unknown): string {
