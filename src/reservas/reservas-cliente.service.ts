@@ -81,7 +81,8 @@ export class ReservasClienteService {
     }
     const db = this.firebase.firestore();
     const ref = db.collection('reservas').doc(id);
-    return db.runTransaction(async (tx) => {
+    let reservaCancelada: Record<string, unknown> = {};
+    const respuesta = await db.runTransaction(async (tx) => {
       const snapshot = await tx.get(ref);
       const datos = snapshot.data() ?? {};
       // RN-45: misma respuesta para inexistente y ajena, antes de evaluar reglas.
@@ -99,6 +100,7 @@ export class ReservasClienteService {
         canceladaEn: ahora,
         actualizadaEn: ahora,
       });
+      reservaCancelada = datos;
       return {
         id,
         folio: typeof datos.folio === 'string' ? datos.folio : '',
@@ -107,6 +109,28 @@ export class ReservasClienteService {
         canceladaEn: ahora.toISOString(),
       };
     });
+
+    // MVP-29: el negocio recibe el aviso después de la transacción; un fallo
+    // solo se registra en el log y no rompe la cancelación.
+    try {
+      const inicio = fechaAUtc(reservaCancelada.inicio);
+      if (inicio && typeof reservaCancelada.negocioId === 'string') {
+        await this.notificaciones.avisarReservaCanceladaPorCliente({
+          negocioId: reservaCancelada.negocioId,
+          clienteUid,
+          reservaId: id,
+          folio: respuesta.folio,
+          servicioNombre: servicioDe(reservaCancelada.servicio).nombre,
+          inicio,
+        });
+      }
+    } catch (error) {
+      this.logger.error(
+        `No se pudo crear el aviso de cancelación de la reserva ${id}.`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+    return respuesta;
   }
 
   /** Detalle propio (RN-45), con vencimiento efectivo al leer (RN-58, D5). */
