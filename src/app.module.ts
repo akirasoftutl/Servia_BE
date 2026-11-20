@@ -10,6 +10,7 @@ import { ComunModule } from './comun/comun.module.js';
 import configuracion from './configuracion.js';
 import { LugaresModule } from './lugares/lugares.module.js';
 import { NegociosModule } from './negocios/negocios.module.js';
+import { NotificacionesModule } from './notificaciones/notificaciones.module.js';
 import { ReservasModule } from './reservas/reservas.module.js';
 import { SaludModule } from './salud/salud.module.js';
 import { UsuariosModule } from './usuarios/usuarios.module.js';
@@ -23,6 +24,7 @@ import { UsuariosModule } from './usuarios/usuarios.module.js';
     AuthModule,
     UsuariosModule,
     NegociosModule,
+    NotificacionesModule,
     ReservasModule,
     ClientesNegocioModule,
     LugaresModule,

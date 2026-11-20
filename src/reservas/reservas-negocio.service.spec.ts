@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
 import type { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import type { NotificacionesService } from '../notificaciones/notificaciones.service.js';
 import {
   DIAS_HORARIO,
   type HorarioSemanal,
@@ -1037,11 +1038,13 @@ function prepararTransaccion(opciones: OpcionesTransaccion) {
   const db = {
     collection: vi.fn((nombre: string) => crearColeccion(nombre)),
     runTransaction: vi.fn(
-      async (callback: (transaccion: typeof tx) => Promise<void>) => {
+      async <T>(
+        callback: (transaccion: typeof tx) => Promise<T>,
+      ): Promise<T> => {
         if (opciones.errorTransaccion !== undefined) {
           throw opciones.errorTransaccion;
         }
-        await callback(tx);
+        return callback(tx);
       },
     ),
   };
@@ -1051,12 +1054,31 @@ function prepararTransaccion(opciones: OpcionesTransaccion) {
     comprobarHorarioDisponibleParaAceptar: comprobarDisponibilidad,
   } as unknown as DisponibilidadService;
 
+  const avisarReservaConfirmada = vi.fn().mockResolvedValue(undefined);
+  const avisarReservaRechazada = vi.fn().mockResolvedValue(undefined);
+  const avisarReservaCanceladaPorNegocio = vi.fn().mockResolvedValue(undefined);
+  const notificaciones = {
+    avisarReservaConfirmada,
+    avisarReservaRechazada,
+    avisarReservaCanceladaPorNegocio,
+  } as unknown as NotificacionesService;
+
   const servicio = new ReservasNegocioService(
     { firestore: () => db } as unknown as FirebaseService,
     disponibilidad,
+    notificaciones,
   );
 
-  return { servicio, comprobarDisponibilidad, actualizaciones, tx, db };
+  return {
+    servicio,
+    comprobarDisponibilidad,
+    actualizaciones,
+    tx,
+    db,
+    avisarReservaConfirmada,
+    avisarReservaRechazada,
+    avisarReservaCanceladaPorNegocio,
+  };
 }
 
 describe('ReservasNegocioService (MVP-24)', () => {
@@ -1392,5 +1414,132 @@ describe('ReservasNegocioService (MVP-24)', () => {
       message: 'El horario elegido ya no está disponible. Elige otro horario.',
       status: 409,
     });
+  });
+
+  it('MVP-28: al aceptar avisa al cliente tras la transacción', async () => {
+    const { servicio, avisarReservaConfirmada } = prepararAceptar(PENDIENTE);
+
+    await servicio.aceptar(usuario, 'res-1');
+
+    expect(avisarReservaConfirmada).toHaveBeenCalledWith({
+      uid: 'c1',
+      reservaId: 'res-1',
+      folio: 'SRV-RES',
+      servicioNombre: 'Corte de cabello',
+      inicio: new Date('2026-11-02T16:00:00.000Z'),
+      negocioId: 'n1',
+    });
+  });
+
+  it('MVP-28: si falla el aviso al aceptar, la confirmación no se rompe', async () => {
+    const { servicio, avisarReservaConfirmada } = prepararAceptar(PENDIENTE);
+    avisarReservaConfirmada.mockRejectedValueOnce(new Error('FCM caído'));
+
+    const detalle = await servicio.aceptar(usuario, 'res-1');
+
+    expect(detalle.estado).toBe('confirmada');
+  });
+
+  it('MVP-28 control negativo: no avisa si aceptar falla', async () => {
+    const { servicio, avisarReservaConfirmada } = prepararAceptar({
+      ...PENDIENTE,
+      estado: 'confirmada',
+    });
+
+    await expect(servicio.aceptar(usuario, 'res-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(avisarReservaConfirmada).not.toHaveBeenCalled();
+  });
+
+  it('MVP-28: al rechazar avisa al cliente con el motivo recortado', async () => {
+    const { servicio, avisarReservaRechazada } = prepararAceptar(PENDIENTE);
+
+    await servicio.rechazar(usuario, 'res-1', {
+      motivo: '   No hay personal ese día   ',
+    });
+
+    expect(avisarReservaRechazada).toHaveBeenCalledWith({
+      uid: 'c1',
+      reservaId: 'res-1',
+      folio: 'SRV-RES',
+      servicioNombre: 'Corte de cabello',
+      motivo: 'No hay personal ese día',
+    });
+  });
+
+  it('MVP-28: si falla el aviso al rechazar, el rechazo no se rompe', async () => {
+    const { servicio, avisarReservaRechazada } = prepararAceptar(PENDIENTE);
+    avisarReservaRechazada.mockRejectedValueOnce(new Error('FCM caído'));
+
+    const detalle = await servicio.rechazar(usuario, 'res-1', {
+      motivo: 'No hay personal ese día.',
+    });
+
+    expect(detalle.estado).toBe('rechazada');
+  });
+
+  it('MVP-28 control negativo: no avisa si rechazar falla', async () => {
+    const { servicio, avisarReservaRechazada } = prepararAceptar({
+      ...PENDIENTE,
+      estado: 'confirmada',
+    });
+
+    await expect(
+      servicio.rechazar(usuario, 'res-1', {
+        motivo: 'No hay personal ese día.',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(avisarReservaRechazada).not.toHaveBeenCalled();
+  });
+
+  it('MVP-28: al cancelar el negocio avisa al cliente tras la transacción', async () => {
+    const { servicio, avisarReservaCanceladaPorNegocio } = prepararAceptar({
+      estado: 'confirmada',
+      inicio: new Date('2026-11-02T16:00:00.000Z'),
+    });
+
+    const respuesta = await servicio.cancelar(usuario, 'res-1', {
+      motivo: '   Emergencia imprevista en el local   ',
+    });
+
+    expect(respuesta.estado).toBe('cancelada');
+    expect(avisarReservaCanceladaPorNegocio).toHaveBeenCalledWith({
+      uid: 'c1',
+      reservaId: 'res-1',
+      folio: 'SRV-RES',
+      servicioNombre: 'Corte de cabello',
+      inicio: new Date('2026-11-02T16:00:00.000Z'),
+      motivo: 'Emergencia imprevista en el local',
+      negocioId: 'n1',
+    });
+  });
+
+  it('MVP-28: si falla el aviso al cancelar el negocio, la cancelación no se rompe', async () => {
+    const { servicio, avisarReservaCanceladaPorNegocio } = prepararAceptar({
+      estado: 'confirmada',
+      inicio: new Date('2026-11-02T16:00:00.000Z'),
+    });
+    avisarReservaCanceladaPorNegocio.mockRejectedValueOnce(
+      new Error('FCM caído'),
+    );
+
+    const respuesta = await servicio.cancelar(usuario, 'res-1', {
+      motivo: 'Emergencia imprevista en el local.',
+    });
+
+    expect(respuesta.estado).toBe('cancelada');
+  });
+
+  it('MVP-28 control negativo: no avisa si cancelar el negocio falla', async () => {
+    const { servicio, avisarReservaCanceladaPorNegocio } =
+      prepararAceptar(PENDIENTE);
+
+    await expect(
+      servicio.cancelar(usuario, 'res-1', {
+        motivo: 'Emergencia imprevista en el local.',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(avisarReservaCanceladaPorNegocio).not.toHaveBeenCalled();
   });
 });

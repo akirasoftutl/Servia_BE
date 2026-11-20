@@ -13,8 +13,29 @@
 type Datos = Record<string, any>;
 type Filtro = [campo: string, operador: string, valor: unknown];
 
-const comparable = (valor: unknown): unknown =>
-  valor instanceof Date ? valor.getTime() : valor;
+const comparable = (valor: unknown): number | string => {
+  if (valor instanceof Date) {
+    return valor.getTime();
+  }
+  if (
+    typeof valor === 'object' &&
+    valor !== null &&
+    'toDate' in valor &&
+    typeof (valor as { toDate?: unknown }).toDate === 'function'
+  ) {
+    return (valor as { toDate: () => Date }).toDate().getTime();
+  }
+  if (typeof valor === 'number' || typeof valor === 'string') {
+    return valor;
+  }
+  if (typeof valor === 'boolean') {
+    return valor ? 1 : 0;
+  }
+  if (valor === null || valor === undefined) {
+    return '';
+  }
+  return JSON.stringify(valor) ?? '';
+};
 
 // Cede el turno para que dos solicitudes simultáneas se intercalen.
 const ceder = () => new Promise<void>((resolver) => setImmediate(resolver));
@@ -46,6 +67,43 @@ export class FirestoreEnMemoria {
     return new Coleccion(this, nombre);
   }
 
+  /**
+   * Consulta las colecciones con el nombre indicado en cualquier nivel, como
+   * `collectionGroup` de Firestore (por ejemplo, todos los `tokens`).
+   */
+  collectionGroup(nombre: string): Consulta {
+    return new Consulta(this, '', [], undefined, nombre);
+  }
+
+  batch() {
+    const operaciones: Array<() => void> = [];
+    const lote = {
+      update: (ref: Documento, datos: Datos) => {
+        operaciones.push(() => {
+          const actual = this.almacen.get(ref.path);
+          if (!actual) {
+            throw new Error(`El documento ${ref.path} no existe.`);
+          }
+          this.escribir(ref.path, { ...actual, ...datos });
+        });
+        return lote;
+      },
+      set: (ref: Documento, datos: Datos) => {
+        operaciones.push(() => {
+          this.escribir(ref.path, datos);
+        });
+        return lote;
+      },
+      commit: async () => {
+        await ceder();
+        for (const operacion of operaciones) {
+          operacion();
+        }
+      },
+    };
+    return lote;
+  }
+
   sembrar(ruta: string, datos: Datos): void {
     this.escribir(ruta, datos);
   }
@@ -66,6 +124,15 @@ export class FirestoreEnMemoria {
           ruta.startsWith(`${coleccion}/`) &&
           !ruta.slice(coleccion.length + 1).includes('/'),
       )
+      .map(([ruta, datos]) => ({ ruta, datos }));
+  }
+
+  documentosDeGrupo(grupo: string): Array<{ ruta: string; datos: Datos }> {
+    return [...this.almacen.entries()]
+      .filter(([ruta]) => {
+        const partes = ruta.split('/');
+        return partes.length >= 2 && partes[partes.length - 2] === grupo;
+      })
       .map(([ruta, datos]) => ({ ruta, datos }));
   }
 
@@ -130,6 +197,7 @@ class Consulta {
     readonly ruta: string,
     private readonly filtros: Filtro[] = [],
     private readonly limite?: number,
+    private readonly grupo?: string,
     private readonly ordenes: Orden[] = [],
     private readonly posterior?: unknown[],
   ) {}
@@ -140,6 +208,7 @@ class Consulta {
       this.ruta,
       [...this.filtros, [campo, operador, valor]],
       this.limite,
+      this.grupo,
       this.ordenes,
       this.posterior,
     );
@@ -152,6 +221,7 @@ class Consulta {
       this.ruta,
       this.filtros,
       this.limite,
+      this.grupo,
       [...this.ordenes, [nombre, direccion]],
       this.posterior,
     );
@@ -163,6 +233,7 @@ class Consulta {
       this.ruta,
       this.filtros,
       this.limite,
+      this.grupo,
       this.ordenes,
       valores,
     );
@@ -174,9 +245,19 @@ class Consulta {
       this.ruta,
       this.filtros,
       limite,
+      this.grupo,
       this.ordenes,
       this.posterior,
     );
+  }
+
+  count() {
+    return {
+      get: async () => {
+        await ceder();
+        return { data: () => ({ count: this.seleccionar().length }) };
+      },
+    };
   }
 
   /** Firestore ordena por los campos de orderBy y usa el id como desempate. */
@@ -199,23 +280,7 @@ class Consulta {
   async get() {
     await ceder();
     const { campos, direcciones } = this.camposDeOrden();
-    const coincidentes = this.db.documentos(this.ruta).filter(({ datos }) =>
-      this.filtros.every(([campo, operador, valor]) => {
-        const actual = comparable(datos[campo]);
-        if (operador === 'in') {
-          return (valor as unknown[]).some(
-            (opcion) => comparable(opcion) === actual,
-          );
-        }
-        const esperado = comparable(valor);
-        if (operador === '>') return comparar(actual, esperado) > 0;
-        if (operador === '>=') return comparar(actual, esperado) >= 0;
-        if (operador === '<') return comparar(actual, esperado) < 0;
-        if (operador === '<=') return comparar(actual, esperado) <= 0;
-        if (operador === '==') return actual === esperado;
-        throw new Error(`Operador no soportado: ${operador}`);
-      }),
-    );
+    const coincidentes = this.seleccionar();
 
     const ordenados = [...coincidentes].sort((a, b) =>
       compararClaves(
@@ -253,6 +318,30 @@ class Consulta {
     }));
     return { docs, empty: docs.length === 0, size: docs.length };
   }
+
+  private seleccionar(): Array<{ ruta: string; datos: Datos }> {
+    const base = this.grupo
+      ? this.db.documentosDeGrupo(this.grupo)
+      : this.db.documentos(this.ruta);
+
+    return base.filter(({ datos }) =>
+      this.filtros.every(([campo, operador, valor]) => {
+        const actual = comparable(datos[campo]);
+        if (operador === 'in') {
+          return (valor as unknown[]).some(
+            (opcion) => comparable(opcion) === actual,
+          );
+        }
+        const esperado = comparable(valor);
+        if (operador === '>') return comparar(actual, esperado) > 0;
+        if (operador === '>=') return comparar(actual, esperado) >= 0;
+        if (operador === '<') return comparar(actual, esperado) < 0;
+        if (operador === '<=') return comparar(actual, esperado) <= 0;
+        if (operador === '==') return actual === esperado;
+        throw new Error(`Operador no soportado: ${operador}`);
+      }),
+    );
+  }
 }
 
 class Coleccion extends Consulta {
@@ -284,9 +373,32 @@ class Documento {
     const datos = this.db.almacen.get(this.path);
     return {
       id: this.id,
+      ref: this,
       exists: datos !== undefined,
       data: () => (datos ? { ...datos } : undefined),
     };
+  }
+
+  async set(datos: Datos): Promise<void> {
+    await ceder();
+    this.db.escribir(this.path, datos);
+  }
+
+  async update(datos: Datos): Promise<void> {
+    await ceder();
+    const actual = this.db.almacen.get(this.path);
+    if (!actual) {
+      throw new Error(`El documento ${this.path} no existe.`);
+    }
+    this.db.escribir(this.path, { ...actual, ...datos });
+  }
+
+  async create(datos: Datos): Promise<void> {
+    await ceder();
+    if (this.db.almacen.has(this.path)) {
+      throw new Error(`El documento ${this.path} ya existe.`);
+    }
+    this.db.escribir(this.path, datos);
   }
 }
 

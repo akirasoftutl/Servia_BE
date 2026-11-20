@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -28,6 +29,7 @@ import type {
   RespuestaDetalleReservaNegocioDto,
 } from './dto/respuesta-detalle-reserva-negocio.dto.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import { NotificacionesService } from '../notificaciones/notificaciones.service.js';
 import type { RechazarReservaDto } from './dto/rechazar-reserva.dto.js';
 import {
   type HorarioSemanal,
@@ -84,9 +86,12 @@ type FiltroEfectivo = (documento: QueryDocumentSnapshot) => boolean;
  */
 @Injectable()
 export class ReservasNegocioService {
+  private readonly logger = new Logger(ReservasNegocioService.name);
+
   constructor(
     private readonly firebase: FirebaseService,
     private readonly disponibilidad?: DisponibilidadService,
+    private readonly notificaciones?: NotificacionesService,
   ) {}
 
   private get disponibilidadService(): DisponibilidadService {
@@ -257,8 +262,17 @@ export class ReservasNegocioService {
     const db = this.firebase.firestore();
     const ahora = new Date();
 
+    let aviso:
+      | {
+          uid: string;
+          folio: string;
+          servicioNombre: string;
+          inicio: Date;
+        }
+      | undefined;
+
     try {
-      await db.runTransaction(async (tx) => {
+      aviso = await db.runTransaction(async (tx) => {
         const reservaRef = db.collection('reservas').doc(id);
         const snapshot = await tx.get(reservaRef);
 
@@ -328,6 +342,13 @@ export class ReservasNegocioService {
         tx.update(negocioRef, {
           actualizadoEn: FieldValue.serverTimestamp(),
         });
+
+        return {
+          uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
+          folio: typeof datos.folio === 'string' ? datos.folio : '',
+          servicioNombre: servicioDe(datos.servicio).nombre,
+          inicio,
+        };
       });
     } catch (error) {
       if (esTransaccionAbortada(error)) {
@@ -336,6 +357,25 @@ export class ReservasNegocioService {
         );
       }
       throw error;
+    }
+
+    // MVP-28: el aviso se crea después de la transacción y no rompe la operación.
+    if (this.notificaciones && aviso?.uid) {
+      try {
+        await this.notificaciones.avisarReservaConfirmada({
+          uid: aviso.uid,
+          reservaId: id,
+          folio: aviso.folio,
+          servicioNombre: aviso.servicioNombre,
+          inicio: aviso.inicio,
+          negocioId,
+        });
+      } catch (error) {
+        this.logger.error(
+          `No se pudo crear el aviso de confirmación de la reserva ${id}.`,
+          error instanceof Error ? error.stack : undefined,
+        );
+      }
     }
 
     return this.obtenerDetalle(usuario, id);
@@ -385,8 +425,16 @@ export class ReservasNegocioService {
     const db = this.firebase.firestore();
     const ahora = new Date();
 
+    let aviso:
+      | {
+          uid: string;
+          folio: string;
+          servicioNombre: string;
+        }
+      | undefined;
+
     try {
-      await db.runTransaction(async (tx) => {
+      aviso = await db.runTransaction(async (tx) => {
         const reservaRef = db.collection('reservas').doc(id);
         const snapshot = await tx.get(reservaRef);
 
@@ -416,6 +464,12 @@ export class ReservasNegocioService {
           motivo,
           actualizadaEn: ahora,
         });
+
+        return {
+          uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
+          folio: typeof datos.folio === 'string' ? datos.folio : '',
+          servicioNombre: servicioDe(datos.servicio).nombre,
+        };
       });
     } catch (error) {
       if (esTransaccionAbortada(error)) {
@@ -424,6 +478,24 @@ export class ReservasNegocioService {
         );
       }
       throw error;
+    }
+
+    // MVP-28: el aviso se crea después de la transacción y no rompe la operación.
+    if (this.notificaciones && aviso?.uid) {
+      try {
+        await this.notificaciones.avisarReservaRechazada({
+          uid: aviso.uid,
+          reservaId: id,
+          folio: aviso.folio,
+          servicioNombre: aviso.servicioNombre,
+          motivo,
+        });
+      } catch (error) {
+        this.logger.error(
+          `No se pudo crear el aviso de rechazo de la reserva ${id}.`,
+          error instanceof Error ? error.stack : undefined,
+        );
+      }
     }
 
     return this.obtenerDetalle(usuario, id);
@@ -470,7 +542,7 @@ export class ReservasNegocioService {
     const db = this.firebase.firestore();
     const reservaRef = db.collection('reservas').doc(id);
 
-    return db.runTransaction(async (transaction) => {
+    const { resultado, aviso } = await db.runTransaction(async (transaction) => {
       const documento = await transaction.get(reservaRef);
       const datos = documento.data() ?? {};
 
@@ -507,15 +579,46 @@ export class ReservasNegocioService {
         actualizadaEn: ahora,
       });
 
+      const folio = typeof datos.folio === 'string' ? datos.folio : '';
       return {
-        id,
-        folio: typeof datos.folio === 'string' ? datos.folio : '',
-        estado: 'cancelada',
-        motivo,
-        canceladaPor: 'negocio',
-        canceladaEn: ahora.toISOString(),
+        resultado: {
+          id,
+          folio,
+          estado: 'cancelada',
+          motivo,
+          canceladaPor: 'negocio',
+          canceladaEn: ahora.toISOString(),
+        },
+        aviso: {
+          uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
+          folio,
+          servicioNombre: servicioDe(datos.servicio).nombre,
+          inicio,
+        },
       };
     });
+
+    // MVP-28: el aviso se crea después de la transacción y no rompe la operación.
+    if (this.notificaciones && aviso.uid) {
+      try {
+        await this.notificaciones.avisarReservaCanceladaPorNegocio({
+          uid: aviso.uid,
+          reservaId: id,
+          folio: aviso.folio,
+          servicioNombre: aviso.servicioNombre,
+          inicio: aviso.inicio,
+          motivo,
+          negocioId,
+        });
+      } catch (error) {
+        this.logger.error(
+          `No se pudo crear el aviso de cancelación de la reserva ${id}.`,
+          error instanceof Error ? error.stack : undefined,
+        );
+      }
+    }
+
+    return resultado;
   }
 
   /** RN-46/RN-51/RN-54: solo el dueño completa una Confirmada ya iniciada. */
