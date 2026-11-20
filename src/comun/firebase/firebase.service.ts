@@ -10,7 +10,9 @@ import { Firestore, getFirestore } from 'firebase-admin/firestore';
 import { Messaging, getMessaging } from 'firebase-admin/messaging';
 import type { Configuracion } from '../../configuracion.js';
 
-// Único punto de acceso a Firebase. La API es la única pieza que escribe en Firestore.
+// Único punto de acceso a Firebase. La API es la única pieza que escribe en
+// Firestore; las apps cliente nunca lo hacen directamente. Los archivos de
+// fotos viven en Supabase Storage (ver SupabaseService).
 @Injectable()
 export class FirebaseService {
   private readonly logger = new Logger(FirebaseService.name);

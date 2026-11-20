@@ -1,4 +1,5 @@
 import { DireccionDto } from './direccion.dto.js';
+import { FotosNegocioDto } from './fotos.dto.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class RespuestaPerfilDto {
@@ -110,6 +111,13 @@ export class RespuestaPerfilDto {
     example: false,
   })
   tieneHorario!: boolean;
+
+  @ApiProperty({
+    description:
+      'Fotos del negocio: portada (o null) y galería (máximo 5, vacía si no hay)',
+    type: FotosNegocioDto,
+  })
+  fotos!: FotosNegocioDto;
 
   @ApiProperty({
     description: 'Número de servicios activos publicados',
