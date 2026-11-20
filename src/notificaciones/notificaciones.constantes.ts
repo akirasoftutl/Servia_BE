@@ -4,8 +4,7 @@ export const PLATAFORMAS = ['android', 'ios', 'web'] as const;
 export type Plataforma = (typeof PLATAFORMAS)[number];
 
 /**
- * Tipos de aviso que esta historia crea para el cliente (MVP-28).
- * MVP-29 reutiliza el módulo para agregar los avisos del negocio.
+ * Tipos de aviso del cliente (MVP-28) y del negocio (MVP-29).
  */
 export const TIPOS_NOTIFICACION = [
   'SOLICITUD_REGISTRADA',
@@ -13,9 +12,14 @@ export const TIPOS_NOTIFICACION = [
   'RESERVA_RECHAZADA',
   'RESERVA_VENCIDA',
   'RESERVA_CANCELADA_NEGOCIO',
+  'NUEVA_SOLICITUD',
+  'RESERVA_CANCELADA_CLIENTE',
 ] as const;
 
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
+
+/** Icono que muestra el panel en los push web (MVP-29). */
+export const ICONO_PUSH_WEB = '/pwa-192x192.png';
 
 /**
  * Códigos de FCM que indican que un token ya no puede recibir avisos. El token

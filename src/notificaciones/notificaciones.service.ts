@@ -24,8 +24,13 @@ import type {
   NotificacionDto,
   RespuestaNotificacionesDto,
 } from './dto/respuesta-notificacion.dto.js';
-import { CODIGOS_TOKEN_INVALIDO } from './notificaciones.constantes.js';
 import {
+  CODIGOS_TOKEN_INVALIDO,
+  ICONO_PUSH_WEB,
+} from './notificaciones.constantes.js';
+import {
+  cuerpoNuevaSolicitud,
+  cuerpoReservaCanceladaPorCliente,
   cuerpoReservaCanceladaPorNegocio,
   cuerpoReservaConfirmada,
   cuerpoReservaRechazada,
@@ -80,6 +85,25 @@ export interface AvisoReservaCanceladaPorNegocio
   motivo: string;
 }
 
+export interface AvisoNuevaSolicitud {
+  negocioId: string;
+  clienteUid: string;
+  reservaId: string;
+  folio: string;
+  servicioNombre: string;
+  inicio: Date;
+  venceEn: Date;
+}
+
+export interface AvisoReservaCanceladaPorCliente {
+  negocioId: string;
+  clienteUid: string;
+  reservaId: string;
+  folio: string;
+  servicioNombre: string;
+  inicio: Date;
+}
+
 interface CursorNotificaciones {
   uid: string;
   creadaEn: string;
@@ -87,7 +111,7 @@ interface CursorNotificaciones {
 }
 
 /**
- * Tokens de FCM, avisos y push de Servia (MVP-28, D9, RN-60).
+ * Tokens de FCM, avisos y push de Servia (MVP-28, MVP-29, D9, RN-60).
  *
  * El módulo sirve para clientes y negocios. El `uid` siempre sale del token de
  * sesión, nunca del cuerpo. `notificar` se llama después de que la operación
@@ -385,6 +409,50 @@ export class NotificacionesService {
     });
   }
 
+  /** Aviso al negocio cuando el cliente cancela la reserva (MVP-29). */
+  async avisarReservaCanceladaPorCliente(
+    datos: AvisoReservaCanceladaPorCliente,
+  ): Promise<void> {
+    const [zonaHoraria, cliente] = await Promise.all([
+      this.zonaHorariaDelNegocio(datos.negocioId),
+      this.nombreDelCliente(datos.clienteUid),
+    ]);
+    await this.notificar({
+      uid: datos.negocioId,
+      tipo: 'RESERVA_CANCELADA_CLIENTE',
+      reservaId: datos.reservaId,
+      titulo: 'Reserva cancelada por el cliente',
+      cuerpo: cuerpoReservaCanceladaPorCliente({
+        cliente,
+        folio: datos.folio,
+        servicio: datos.servicioNombre,
+        inicio: datos.inicio,
+        zonaHoraria,
+      }),
+    });
+  }
+
+  /** Aviso al negocio cuando llega una solicitud nueva (MVP-29). */
+  async avisarNuevaSolicitud(datos: AvisoNuevaSolicitud): Promise<void> {
+    const [zonaHoraria, cliente] = await Promise.all([
+      this.zonaHorariaDelNegocio(datos.negocioId),
+      this.nombreDelCliente(datos.clienteUid),
+    ]);
+    await this.notificar({
+      uid: datos.negocioId,
+      tipo: 'NUEVA_SOLICITUD',
+      reservaId: datos.reservaId,
+      titulo: 'Nueva solicitud',
+      cuerpo: cuerpoNuevaSolicitud({
+        cliente,
+        servicio: datos.servicioNombre,
+        inicio: datos.inicio,
+        venceEn: datos.venceEn,
+        zonaHoraria,
+      }),
+    });
+  }
+
   private uidDe(usuario: UsuarioAutenticado | undefined): string {
     if (!usuario?.uid) {
       throw new UnauthorizedException('Falta el token de sesión.');
@@ -416,14 +484,19 @@ export class NotificacionesService {
       .get();
 
     const tokens = snapshot.docs
-      .map((documento) => ({
-        id: documento.id,
-        token: documento.data()?.token,
-      }))
-      .filter(
-        (token): token is { id: string; token: string } =>
-          typeof token.token === 'string' && token.token.length > 0,
-      );
+      .map((documento) => {
+        const datosToken = documento.data();
+        return {
+          id: documento.id,
+          token:
+            typeof datosToken?.token === 'string' ? datosToken.token : '',
+          plataforma:
+            typeof datosToken?.plataforma === 'string'
+              ? datosToken.plataforma
+              : undefined,
+        };
+      })
+      .filter((token) => token.token.length > 0);
     if (tokens.length === 0) {
       return;
     }
@@ -436,10 +509,16 @@ export class NotificacionesService {
       data.reservaId = datos.reservaId;
     }
 
+    // MVP-29: el panel recibe el icono de la PWA en los tokens web. Los tokens
+    // nativos ignoran la configuración `webpush`.
+    const hayTokenWeb = tokens.some((token) => token.plataforma === 'web');
     const respuesta = await this.firebase.messaging().sendEachForMulticast({
       tokens: tokens.map((token) => token.token),
       notification: { title: datos.titulo, body: datos.cuerpo },
       data,
+      ...(hayTokenWeb
+        ? { webpush: { notification: { icon: ICONO_PUSH_WEB } } }
+        : {}),
     });
 
     const ahora = new Date();
@@ -541,6 +620,29 @@ export class NotificacionesService {
       leida: datos.leida === true,
       creadaEn: fechaAUtc(datos.creadaEn)?.toISOString() ?? '',
     };
+  }
+
+  /**
+   * Nombre del cliente para el cuerpo del aviso. Si no se puede leer, se usa
+   * un texto genérico para que el aviso al negocio no se pierda.
+   */
+  private async nombreDelCliente(uid: string): Promise<string> {
+    try {
+      const snapshot = await this.firebase
+        .firestore()
+        .collection('usuarios')
+        .doc(uid)
+        .get();
+      const nombre = snapshot.data()?.nombre;
+      if (typeof nombre === 'string' && nombre.trim().length > 0) {
+        return nombre.trim();
+      }
+    } catch {
+      this.logger.warn(
+        `No se pudo leer el nombre del cliente ${uid}; se usa uno genérico.`,
+      );
+    }
+    return 'Un cliente';
   }
 
   private async zonaHorariaDelNegocio(negocioId: string): Promise<string> {
