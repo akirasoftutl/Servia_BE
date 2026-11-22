@@ -1,3 +1,4 @@
+import { codificarGeohash, esCoordenadas } from './geohash.util.js';
 import { esDireccionCompleta, leerDireccion } from './direccion.util.js';
 import {
   BadRequestException,
@@ -377,6 +378,14 @@ export class NegociosService {
       )
         datosCombinados.ubicacion = null;
     }
+
+    // HU-C93: ubicación y geohash se escriben juntos, también al invalidar el pin.
+    datosCombinados.geohash = esCoordenadas(datosCombinados.ubicacion)
+      ? codificarGeohash(
+          datosCombinados.ubicacion.lat,
+          datosCombinados.ubicacion.lng,
+        )
+      : null;
 
     const { perfilCompleto, camposFaltantes } =
       evaluarPerfilCompleto(datosCombinados);
