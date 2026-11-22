@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -143,4 +144,24 @@ describe('Mapa estático HU-N103/C92', () => {
       expect(http.mock.calls[0][1]?.signal?.aborted).toBe(true);
     },
   );
+  it('C5 documenta la llave sin valor y no hay llaves de Google en el repo', () => {
+    const leer = (ruta: string) =>
+      readFileSync(new URL(`../../${ruta}`, import.meta.url), 'utf8');
+    expect(leer('.env.example')).toMatch(/^GOOGLE_MAPS_STATIC_API_KEY=$/m);
+    const guia = leer('docs/google-maps.md');
+    expect(guia).toContain('GOOGLE_MAPS_STATIC_API_KEY');
+    expect(guia).toContain('Maps Static API');
+    // Formato público de las llaves de Google (AIza + 35 caracteres).
+    const patron = /AIza[0-9A-Za-z_-]{35}/;
+    const raiz = new URL('../../', import.meta.url);
+    const revisar = (ruta: string): string[] => {
+      const url = new URL(ruta, raiz);
+      if (statSync(url).isDirectory())
+        return readdirSync(url).flatMap((n) => revisar(`${ruta}/${n}`));
+      return patron.test(readFileSync(url, 'utf8')) ? [ruta] : [];
+    };
+    expect(
+      ['src', 'test', 'docs', '.env.example', 'README.md'].flatMap(revisar),
+    ).toEqual([]);
+  });
 });
