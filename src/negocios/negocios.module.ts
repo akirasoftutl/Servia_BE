@@ -1,3 +1,8 @@
+import {
+  MapaEstaticoService,
+  CLIENTE_HTTP_MAPA,
+  type ClienteHttpMapa,
+} from './mapa-estatico.service.js';
 import { Module } from '@nestjs/common';
 import { EstadisticasNegocioController } from './estadisticas-negocio.controller.js';
 import { EstadisticasNegocioService } from './estadisticas-negocio.service.js';
@@ -18,6 +23,11 @@ import { ResumenNegocioService } from './resumen-negocio.service.js';
     NegociosPublicosController,
   ],
   providers: [
+    MapaEstaticoService,
+    {
+      provide: CLIENTE_HTTP_MAPA,
+      useValue: ((url, init) => fetch(url, init)) satisfies ClienteHttpMapa,
+    },
     NegociosService,
     NegociosPublicosService,
     DisponibilidadService,

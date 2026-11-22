@@ -12,6 +12,10 @@ export interface Configuracion {
     serviceRoleKey?: string;
     storageBucket?: string;
   };
+  // Llave de Google Maps Static API para el mapa del negocio (Servia_BE#119, T18).
+  googleMapsStatic: {
+    apiKey?: string;
+  };
   // Llave de Google Places API (New) para autocompletar el domicilio (Servia_BE#61).
   googlePlaces: {
     apiKey?: string;
@@ -40,6 +44,10 @@ export default (): Configuracion => ({
     url: process.env.SUPABASE_URL || undefined,
     serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || undefined,
     storageBucket: process.env.SUPABASE_STORAGE_BUCKET || undefined,
+  },
+  // Puede faltar: la API arranca y solo las rutas del mapa responden 503.
+  googleMapsStatic: {
+    apiKey: process.env.GOOGLE_MAPS_STATIC_API_KEY?.trim() || undefined,
   },
   // Puede faltar: la API arranca y solo GET /lugares/autocompletar responde 503.
   googlePlaces: {

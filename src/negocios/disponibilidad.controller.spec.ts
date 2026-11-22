@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import type { MapaEstaticoService } from './mapa-estatico.service.js';
 import { RequestMethod } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { plainToInstance } from 'class-transformer';
@@ -75,6 +76,7 @@ describe('MVP-17 disponibilidad en NegociosController', () => {
       {} as NegociosService,
       { consultar } as unknown as DisponibilidadService,
       {} as ResumenNegocioService,
+      {} as MapaEstaticoService,
     );
 
     expect(
@@ -95,6 +97,7 @@ describe('MVP-17 disponibilidad en NegociosController', () => {
       {} as NegociosService,
       { consultar } as unknown as DisponibilidadService,
       {} as ResumenNegocioService,
+      {} as MapaEstaticoService,
     );
 
     await controlador.consultarDisponibilidad('negocio-1', 'servicio-1', {});
