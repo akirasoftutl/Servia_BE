@@ -40,7 +40,7 @@ describe('NegociosPublicosService', () => {
     );
     expect(resultado.items.map((item) => item.id)).toEqual(['visible']);
   });
-  it('C2 devuelve exactamente los cuatro campos públicos y categoría null si falta', async () => {
+  it('C2 devuelve los campos públicos, incluida la portada, y categoría null si falta', async () => {
     const { servicio } = preparar([
       documento('a', {
         categoriaId: 'cabello',
@@ -48,6 +48,10 @@ describe('NegociosPublicosService', () => {
         uidDueno: 'secreto',
         tieneHorario: true,
         aceptaReservas: true,
+        fotos: {
+          portada: { id: 'foto-1', url: 'https://ejemplo.test/foto-1.jpg' },
+          galeria: [],
+        },
       }),
       documento('b'),
     ]);
@@ -57,9 +61,19 @@ describe('NegociosPublicosService', () => {
           id: 'a',
           nombre: 'Salón',
           categoriaId: 'cabello',
+          fotos: {
+            portada: { id: 'foto-1', url: 'https://ejemplo.test/foto-1.jpg' },
+            galeria: [],
+          },
           aceptaReservas: true,
         },
-        { id: 'b', nombre: 'Salón', categoriaId: null, aceptaReservas: false },
+        {
+          id: 'b',
+          nombre: 'Salón',
+          categoriaId: null,
+          fotos: { portada: null, galeria: [] },
+          aceptaReservas: false,
+        },
       ],
       siguiente: null,
     });

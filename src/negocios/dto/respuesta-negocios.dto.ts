@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { FotosNegocioDto } from './fotos.dto.js';
 
 export class NegocioPublicoDto {
   @ApiProperty({ description: 'Id del negocio.' })
@@ -13,6 +14,12 @@ export class NegocioPublicoDto {
     nullable: true,
   })
   categoriaId!: string | null;
+
+  @ApiProperty({
+    description: 'Fotos del negocio, con su portada, igual que en el detalle.',
+    type: FotosNegocioDto,
+  })
+  fotos!: FotosNegocioDto;
 
   @ApiProperty({
     description: 'Tiene horario y acepta reservas (RN-13, RN-14, RN-25).',

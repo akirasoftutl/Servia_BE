@@ -8,6 +8,7 @@ import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import type { ListarNegociosDto } from './dto/listar-negocios.dto.js';
 import type { RespuestaNegociosDto } from './dto/respuesta-negocios.dto.js';
 
+import { normalizarFotos } from './fotos.util.js';
 import { normalizarPalabrasClave } from './negocios.service.js';
 
 const TAMANO_LOTE = 50;
@@ -77,6 +78,7 @@ export class NegociosPublicosService {
           id: doc.id,
           nombre: datos.nombre,
           categoriaId: datos.categoriaId ?? null,
+          fotos: normalizarFotos(datos.fotos),
           // RN-13, RN-14, RN-25: sin horario o con reservas pausadas no se reserva.
           aceptaReservas:
             datos.tieneHorario === true && datos.aceptaReservas === true,
