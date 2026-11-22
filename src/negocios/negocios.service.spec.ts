@@ -1,3 +1,7 @@
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { UbicacionDto } from './dto/ubicacion.dto.js';
+import { FirestoreEnMemoria } from '../../test/firestore-en-memoria.js';
 import { FieldValue } from 'firebase-admin/firestore';
 import { direccion } from './direccion.fixture.js';
 import {
@@ -3702,4 +3706,40 @@ describe('NegociosService', () => {
       });
     });
   });
+});
+
+describe('HU-N104 ubicación del negocio', () => {
+  it('C3 crea el documento con mapa numérico al guardar por primera vez', async () => {
+    const db = new FirestoreEnMemoria();
+    const servicio = new NegociosService({
+      firestore: () => db,
+    } as unknown as FirebaseService);
+    const respuesta = await servicio.actualizarPerfilMio(
+      { uid: 'nuevo', tipo: 'negocio' },
+      { ubicacion: { lat: 21.1234567, lng: -101.1234567 } },
+    );
+    expect(db.almacen.get('negocios/nuevo')?.ubicacion).toEqual({
+      lat: 21.123457,
+      lng: -101.123457,
+    });
+    expect(respuesta.ubicacion).toEqual({ lat: 21.123457, lng: -101.123457 });
+  });
+  it.each([NaN, Infinity, -Infinity])(
+    'C4 rechaza números no finitos %s en ambas coordenadas',
+    (invalido) => {
+      for (const campo of ['lat', 'lng']) {
+        const errores = validateSync(
+          plainToInstance(UbicacionDto, {
+            lat: 21,
+            lng: -101,
+            [campo]: invalido,
+          }),
+        );
+        expect(
+          errores.find((error) => error.property === campo)?.constraints
+            ?.isNumber,
+        ).toMatch(/número finito/);
+      }
+    },
+  );
 });

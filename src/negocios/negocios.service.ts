@@ -336,11 +336,47 @@ export class NegociosService {
       typeof datosActuales.direccionTexto === 'string'
         ? { direccionTexto: datosActuales.direccionTexto }
         : {}),
+      ...(dto.ubicacion !== undefined
+        ? {
+            ubicacion:
+              dto.ubicacion === null
+                ? null
+                : {
+                    lat: Number(dto.ubicacion.lat.toFixed(6)),
+                    lng: Number(dto.ubicacion.lng.toFixed(6)),
+                  },
+          }
+        : datosActuales.ubicacion !== undefined
+          ? { ubicacion: datosActuales.ubicacion }
+          : {}),
       zonaHoraria: datosActuales.zonaHoraria ?? 'America/Mexico_City',
       activo: datosActuales.activo ?? true,
       aceptaReservas: datosActuales.aceptaReservas ?? true,
       tieneHorario: datosActuales.tieneHorario ?? false,
     };
+
+    // HU-N104 D4: comparar campos ya recortados, sin depender del orden del objeto.
+    // Una dirección nueva sin pin invalida las coordenadas de la anterior.
+    if (dto.direccion !== undefined && dto.ubicacion === undefined) {
+      const anterior = leerDireccion(datosActuales).direccion;
+      const nueva = datosCombinados.direccion;
+      const campos = [
+        'calle',
+        'numeroExterior',
+        'numeroInterior',
+        'colonia',
+        'codigoPostal',
+        'municipio',
+        'estado',
+      ] as const;
+      if (
+        !anterior ||
+        campos.some(
+          (campo) => (anterior[campo]?.trim() ?? '') !== (nueva[campo] ?? ''),
+        )
+      )
+        datosCombinados.ubicacion = null;
+    }
 
     const { perfilCompleto, camposFaltantes } =
       evaluarPerfilCompleto(datosCombinados);
@@ -1738,6 +1774,7 @@ export class NegociosService {
       telefono: datos.telefono ?? '',
       correoContacto: datos.correoContacto || undefined,
       ...leerDireccion(datos),
+      ubicacion: datos.ubicacion ?? null,
       zonaHoraria: datos.zonaHoraria ?? 'America/Mexico_City',
       activo: Boolean(datos.activo ?? true),
       perfilCompleto,
