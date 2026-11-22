@@ -190,7 +190,8 @@ El documento se crea al registrarse (MVP-02) con `nombre`, `telefono`, `perfilCo
 | `categoriaId` | string | Perfil completo | ID de `categorias/{id}` (D7). |
 | `telefono` | string | Sí | Teléfono de contacto. |
 | `correoContacto` | string | Perfil completo | Correo público del negocio. |
-| `direccion` | string | Perfil completo | Dirección en texto (D8). |
+| `direccion` | map | Perfil completo | Dirección por campos: `calle`, `numeroExterior`, `numeroInterior` opcional, `colonia`, `codigoPostal`, `municipio` y `estado`. La dirección en texto sigue cubriendo RN-10 y D8; la API conserva compatibilidad con texto legado. |
+| `ubicacion` | map o null | No | Coordenadas numéricas `{ lat, lng }` opcionales (HU-N104); no es GeoPoint ni requisito de perfil completo. Ausente en negocios anteriores: la API devuelve `null`, sin migración. |
 | `zonaHoraria` | string | Sí | Zona horaria IANA para interpretar el horario local. Por defecto `America/Mexico_City`, la del sistema. |
 | `activo` | boolean | Sí | Indica si el negocio está activo. Si está en `false`, la API responde **403** y no permite registrar nuevos servicios (MVP-07). |
 | `perfilCompleto` | boolean | Sí | `true` cuando tiene nombre, descripción, categoría, teléfono, correo de contacto y dirección (RN-10, MVP-06). Sin perfil completo no puede crear servicios (MVP-07). |
@@ -203,6 +204,18 @@ El documento se crea al registrarse (MVP-02) con `nombre`, `telefono`, `perfilCo
 | `creadoEn` | timestamp | Sí | Fecha de creación. |
 | `actualizadoEn` | timestamp | Sí | Última actualización. |
 
+### Ubicación opcional después del MVP (HU-N104)
+
+Amplía solo el detalle del domicilio de T13, fuera de las 29 historias del MVP.
+D8 y RN-10 conservan sus requisitos: `ubicacion` no afecta `perfilCompleto`,
+`camposFaltantes` ni `visible`. Solo la API escribe en Firestore (T3).
+
+- `GET /lugares/detalle` pide `addressComponents,location` a Places (New), con la llave solo en el servidor. Mapea `location.latitude/longitude` a `ubicacion.lat/lng`; devuelve `null` si no son números finitos. El autocompletar sigue sin coordenadas y ambos comparten sesión y límite de 30 peticiones por minuto por negocio.
+- `PUT /negocios/mio`: `{ "ubicacion": { "lat": 21.123456, "lng": -101.678901 } }` guarda un mapa numérico; `{ "ubicacion": null }` borra el pin; omitirlo conserva la ubicación. Si cambian los campos de `direccion` y no se envía `ubicacion`, se guarda `null`; la misma dirección la conserva. Una ubicación explícita tiene prioridad al cambiar la dirección.
+- La API exige ambas coordenadas numéricas finitas dentro de México: latitud 14.5–32.8 y longitud −118.5 a −86.5 (también dentro de los rangos globales ±90 y ±180). Valida antes de redondear a 6 decimales. Datos inválidos: 400 en español y ninguna escritura. Guardar no consulta Google; acepta también un pin manual.
+- `GET /negocios/mio`, la respuesta del `PUT` y `GET /negocios/{id}` devuelven `ubicacion: { lat, lng } | null`. Un negocio anterior sin campo se lee como `null`, sin escribir ni migrar. Cliente o sin sesión no pueden modificarlo: 403/401 (RN-07). El perfil público desactivado o no visible sigue en 404 (RN-08).
+- No incluye negocios cercanos, geohash, pantallas ni rutas.
+
 ### Ejemplo
 
 ```json
@@ -213,7 +226,15 @@ El documento se crea al registrarse (MVP-02) con `nombre`, `telefono`, `perfilCo
   "categoriaId": "cabello-barba",
   "telefono": "4771234567",
   "correoContacto": "contacto@example.com",
-  "direccion": "Dirección del negocio",
+  "direccion": {
+    "calle": "Blvd. Adolfo López Mateos",
+    "numeroExterior": "123",
+    "colonia": "Centro",
+    "codigoPostal": "37000",
+    "municipio": "León",
+    "estado": "Guanajuato"
+  },
+  "ubicacion": { "lat": 21.123456, "lng": -101.678901 },
   "zonaHoraria": "America/Mexico_City",
   "activo": true,
   "perfilCompleto": true,

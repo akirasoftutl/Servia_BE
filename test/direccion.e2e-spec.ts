@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -511,6 +512,32 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
         lng: { type: 'number', minimum: -118.5, maximum: -86.5 },
       },
     });
+  });
+
+  it('HU-N104 C10 ejemplo del modelo de datos guarda y devuelve el mismo mapa en ambos perfiles', async () => {
+    const documento = readFileSync(
+      new URL('../docs/modelo-de-datos.md', import.meta.url),
+      'utf8',
+    );
+    const seccion = documento
+      .split('## 7. `negocios/{id}`')[1]
+      .split('## 8.')[0];
+    const ejemplo = JSON.parse(
+      seccion.split('### Ejemplo')[1].split('```json')[1].split('```')[0],
+    );
+    const ubicacion = { lat: 21.123456, lng: -101.678901 };
+    const respuesta = await put({
+      direccion: ejemplo.direccion,
+      ubicacion: ejemplo.ubicacion,
+    }).expect(200);
+    expect(datos.ubicacion).toEqual(ubicacion);
+    expect(respuesta.body.ubicacion).toEqual(ubicacion);
+    for (const ruta of ['/negocios/mio', '/negocios/n1']) {
+      const peticion = request(app.getHttpServer()).get(ruta);
+      if (ruta.endsWith('mio')) peticion.set('Authorization', 'Bearer negocio');
+      const lectura = await peticion.expect(200);
+      expect(lectura.body.ubicacion).toEqual(ubicacion);
+    }
   });
 
   it('Swagger publica el objeto, las restricciones y direccionTexto en ambas respuestas', () => {
