@@ -13,6 +13,9 @@ export interface Configuracion {
     storageBucket?: string;
   };
   // Llave de Google Places API (New) para autocompletar el domicilio (Servia_BE#61).
+  googleMapsStatic: {
+    apiKey?: string;
+  };
   googlePlaces: {
     apiKey?: string;
   };
@@ -40,6 +43,9 @@ export default (): Configuracion => ({
     url: process.env.SUPABASE_URL || undefined,
     serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || undefined,
     storageBucket: process.env.SUPABASE_STORAGE_BUCKET || undefined,
+  },
+  googleMapsStatic: {
+    apiKey: process.env.GOOGLE_MAPS_STATIC_API_KEY?.trim() || undefined,
   },
   // Puede faltar: la API arranca y solo GET /lugares/autocompletar responde 503.
   googlePlaces: {
