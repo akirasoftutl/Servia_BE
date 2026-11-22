@@ -94,7 +94,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Consultar el perfil del negocio propio',
     description:
-      'Devuelve el perfil del negocio de la cuenta autenticada con su estado de perfilCompleto y la lista de campos que faltan (RN-06, RN-07, RN-10).',
+      'Devuelve el perfil del negocio de la cuenta autenticada con ubicacion {lat,lng} o null (HU-N104), su estado de perfilCompleto y la lista de campos que faltan (RN-06, RN-07, RN-10).',
   })
   @ApiOkResponse({
     description: 'Perfil del negocio obtenido exitosamente.',
@@ -138,7 +138,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Actualizar el perfil del negocio propio',
     description:
-      'Actualiza campos del perfil; la dirección se envía como objeto con calle, numeroExterior, numeroInterior opcional, colonia, codigoPostal, municipio y estado. Valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
+      'Actualiza campos del perfil; la dirección se envía como objeto con calle, numeroExterior, numeroInterior opcional, colonia, codigoPostal, municipio y estado. Acepta ubicacion {lat,lng} en México, redondeada a 6 decimales: omitida conserva y null borra; dirección distinta sin ubicación borra el pin anterior. No consulta Google al guardar (HU-N104). Valida que la categoría exista, normaliza palabras clave y recalcula perfilCompleto y visible preservando los servicios activos (RN-06, RN-07, RN-10).',
   })
   @ApiOkResponse({
     description: 'Perfil del negocio actualizado exitosamente.',
@@ -645,7 +645,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Consultar el perfil público de un negocio',
     description:
-      'Devuelve el perfil público de un negocio visible: sus datos, su horario de la semana y si acepta reservas ahora. Solo responde para negocios visibles y activos (RN-08, RN-11, RN-14, RN-25).',
+      'Devuelve el perfil público de un negocio visible: sus datos, ubicacion {lat,lng} o null si nunca se registró (HU-N104), su horario de la semana y si acepta reservas ahora. Solo responde para negocios visibles y activos (RN-08, RN-11, RN-14, RN-25).',
   })
   @ApiParam({
     name: 'id',

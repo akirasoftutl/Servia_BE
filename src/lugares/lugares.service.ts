@@ -20,7 +20,7 @@ export const URL_AUTOCOMPLETAR =
 // Solo texto e identificador opaco: sin tipos ni coordenadas (Servia_BE#96).
 export const MASCARA_DE_CAMPOS =
   'suggestions.placePrediction.text.text,suggestions.placePrediction.placeId';
-export const MASCARA_DETALLE = 'addressComponents';
+export const MASCARA_DETALLE = 'addressComponents,location';
 export const MENSAJE_SIN_DETALLE =
   'No se pudo obtener el detalle. Completa la dirección a mano.';
 export const TIEMPO_LIMITE_MS = 5000;
@@ -174,7 +174,8 @@ export function extraerSugerencias(datos: unknown): SugerenciaDomicilio[] {
 }
 
 // Se busca por tipo, independientemente del orden de los componentes. Ante tipos
-// repetidos se conserva el primer texto no vacío. No se infieren datos (D8, T13).
+// repetidos se conserva el primer texto no vacío. HU-N104 amplía solo el detalle
+// con coordenadas de Places (New); no se infieren datos (D8, T13).
 export function extraerDomicilio(datos: unknown): DetalleDomicilioDto {
   const componentes = (datos as { addressComponents?: unknown } | null)
     ?.addressComponents;
@@ -197,8 +198,21 @@ export function extraerDomicilio(datos: unknown): DetalleDomicilioDto {
       }
     }
   }
+  const location = (
+    datos as { location?: { latitude?: unknown; longitude?: unknown } } | null
+  )?.location;
+  const lat = location?.latitude;
+  const lng = location?.longitude;
+  const ubicacion =
+    typeof lat === 'number' &&
+    Number.isFinite(lat) &&
+    typeof lng === 'number' &&
+    Number.isFinite(lng)
+      ? { lat, lng }
+      : null;
   const obtener = (tipo: string) => porTipo.get(tipo) ?? '';
   return {
+    ubicacion,
     calle: obtener('route'),
     numeroExterior: obtener('street_number'),
     colonia: obtener('sublocality_level_1') || obtener('neighborhood'),

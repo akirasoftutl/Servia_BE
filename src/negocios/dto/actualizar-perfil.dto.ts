@@ -1,3 +1,4 @@
+import { UbicacionDto } from './ubicacion.dto.js';
 import { Type } from 'class-transformer';
 import { DireccionDto } from './direccion.dto.js';
 import { ApiPropertyOptional } from '@nestjs/swagger';
@@ -82,4 +83,18 @@ export class ActualizarPerfilDto {
   @ValidateNested({ message: 'La dirección debe ser un objeto válido.' })
   @Type(() => DireccionDto)
   direccion?: DireccionDto;
+
+  @ApiPropertyOptional({
+    type: UbicacionDto,
+    nullable: true,
+    description:
+      'Ubicación opcional: omitida conserva, null borra, objeto guarda. Si cambia la dirección sin enviarla, se borra. No es requisito de RN-10 (D8, HU-N104).',
+  })
+  @ValidateIf((_objeto, valor) => valor !== undefined && valor !== null)
+  @IsObject({
+    message: 'La ubicación debe ser un objeto con latitud y longitud.',
+  })
+  @ValidateNested({ message: 'La ubicación debe ser un objeto válido.' })
+  @Type(() => UbicacionDto)
+  ubicacion?: UbicacionDto | null;
 }

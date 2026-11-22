@@ -56,6 +56,8 @@ function prediccion(texto: string) {
     placePrediction: {
       placeId: 'abc',
       types: ['route'],
+      location: { latitude: 21.1, longitude: -101.6 },
+      apiKey: LLAVE,
       text: { text: texto, matches: [] },
     },
   };
@@ -254,7 +256,7 @@ describe('Detalle del domicilio por HTTP (Servia_BE#96)', () => {
     else process.env.GOOGLE_PLACES_API_KEY = llaveOriginal;
   });
 
-  it('C1 una cuenta de negocio recibe los seis campos separados, sin datos crudos ni llave', async () => {
+  it('C1 una cuenta de negocio recibe los campos separados y ubicación, sin datos crudos ni llave', async () => {
     const respuesta = await pedir({
       lugarId: 'ChIJ_abc',
       sesion: 'sesion-e2e',
@@ -267,6 +269,7 @@ describe('Detalle del domicilio por HTTP (Servia_BE#96)', () => {
       codigoPostal: '37000',
       municipio: 'León',
       estado: 'Ciudad de México',
+      ubicacion: { lat: 21.1, lng: -101.6 },
     });
     expect(JSON.stringify(respuesta.body)).not.toContain(LLAVE);
     const [destino, opciones] = clienteHttp.mock.calls[0];
@@ -274,9 +277,17 @@ describe('Detalle del domicilio por HTTP (Servia_BE#96)', () => {
     expect(url.pathname).toBe('/v1/places/ChIJ_abc');
     expect(url.searchParams.get('sessionToken')).toBe('sesion-e2e');
     expect(opciones?.headers).toMatchObject({
-      'X-Goog-FieldMask': 'addressComponents',
+      'X-Goog-FieldMask': 'addressComponents,location',
     });
     expect(conexionExterna).not.toHaveBeenCalled();
+  });
+
+  it('HU-N104 C1 sin location devuelve ubicacion null por HTTP', async () => {
+    clienteHttp.mockResolvedValue(
+      new Response(JSON.stringify({ addressComponents: [] })),
+    );
+    const respuesta = await pedir({ lugarId: 'abc', sesion: 's' }).expect(200);
+    expect(respuesta.body.ubicacion).toBeNull();
   });
 
   it('C4 responde 401 sin token y 403 a una cuenta de cliente, sin llamar a Google', async () => {

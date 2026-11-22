@@ -24,6 +24,7 @@ const componentes = [
   componente('administrative_area_level_1', 'Guanajuato'),
 ];
 const domicilio = {
+  ubicacion: null,
   calle: 'Av. México',
   numeroExterior: '123',
   colonia: 'Centro',
@@ -32,6 +33,7 @@ const domicilio = {
   estado: 'Guanajuato',
 };
 const vacio = {
+  ubicacion: null,
   calle: '',
   numeroExterior: '',
   colonia: '',
@@ -72,7 +74,7 @@ describe('Detalle del domicilio (Servia_BE#96)', () => {
     expect(externo).not.toHaveBeenCalled();
   });
 
-  it('C1 devuelve exactamente seis campos separados con cliente falso', async () => {
+  it('C1 devuelve campos separados y ubicación nula si está incompleta con cliente falso', async () => {
     const http = vi.fn<ClienteHttp>().mockResolvedValue(
       json({
         addressComponents: componentes,
@@ -179,7 +181,7 @@ describe('Detalle del domicilio (Servia_BE#96)', () => {
     });
   }
 
-  it('C6 envía solo addressComponents, sesión, idioma y llave en header; codifica el id opaco', async () => {
+  it('C6 envía addressComponents y location, sesión, idioma y llave en header; codifica el id opaco', async () => {
     const http = vi.fn<ClienteHttp>().mockResolvedValue(json());
     const tiempo = vi.spyOn(AbortSignal, 'timeout');
     try {
@@ -196,7 +198,7 @@ describe('Detalle del domicilio (Servia_BE#96)', () => {
       expect(opciones?.method).toBe('GET');
       expect(opciones?.headers).toEqual({
         'X-Goog-Api-Key': LLAVE,
-        'X-Goog-FieldMask': 'addressComponents',
+        'X-Goog-FieldMask': 'addressComponents,location',
       });
       expect(opciones?.signal).toBeInstanceOf(AbortSignal);
       expect(tiempo).toHaveBeenCalledWith(5000);
@@ -276,5 +278,37 @@ describe('Detalle del domicilio (Servia_BE#96)', () => {
     await expect(servicio.detalle('n2', 'abc', 's')).resolves.toEqual(
       domicilio,
     );
+  });
+});
+
+describe('HU-N104 C1 coordenadas de Places New', () => {
+  it('mapea latitude/longitude a lat/lng y descarta datos crudos', async () => {
+    const http = vi.fn<ClienteHttp>().mockResolvedValue(
+      json({
+        addressComponents: componentes,
+        location: { latitude: 21.12345678, longitude: -101.6, apiKey: LLAVE },
+      }),
+    );
+    expect(await crear(http).detalle('n1', 'abc', 's')).toEqual({
+      ...domicilio,
+      ubicacion: { lat: 21.12345678, lng: -101.6 },
+    });
+  });
+  it.each([
+    undefined,
+    null,
+    {},
+    { latitude: 21 },
+    { longitude: -101 },
+    { lat: 21, lng: -101 },
+    { latitude: '21', longitude: -101 },
+    { latitude: NaN, longitude: -101 },
+    { latitude: 21, longitude: Infinity },
+    { latitude: -Infinity, longitude: -101 },
+    { latitude: 21, longitude: null },
+    { latitude: true, longitude: -101 },
+    [],
+  ])('devuelve null con location inválida %j', (location) => {
+    expect(extraerDomicilio({ location }).ubicacion).toBeNull();
   });
 });

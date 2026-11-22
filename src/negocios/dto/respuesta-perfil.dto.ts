@@ -1,3 +1,4 @@
+import { UbicacionDto } from './ubicacion.dto.js';
 import { DireccionDto } from './direccion.dto.js';
 import { FotosNegocioDto } from './fotos.dto.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -58,6 +59,14 @@ export class RespuestaPerfilDto {
     nullable: true,
   })
   direccion!: DireccionDto | null;
+
+  @ApiProperty({
+    type: UbicacionDto,
+    nullable: true,
+    description:
+      'Ubicación del negocio; null si no existe (HU-N104). No afecta RN-10 ni visible.',
+  })
+  ubicacion!: UbicacionDto | null;
 
   @ApiProperty({
     description:
