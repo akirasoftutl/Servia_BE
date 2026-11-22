@@ -73,7 +73,7 @@ export class LugaresController {
     summary:
       'Obtener el domicilio separado por campos de una sugerencia (Servia_BE#96)',
     description:
-      'Consulta Google Places Details (New) con el lugarId de una sugerencia y el mismo token de sesión del autocompletar (Google cobra la captura como una sola sesión). Pide solo los componentes de la dirección y devuelve calle, numeroExterior, colonia, codigoPostal, municipio y estado. Lo que Google no trae sale como cadena vacía y el estado se normaliza a uno de los 32 de México o queda vacío. No se devuelve numeroInterior, coordenadas ni datos crudos de Google (D8, T13). Comparte con el autocompletar el límite de 30 peticiones por minuto por negocio. La llave de Google vive solo en la API.',
+      'Consulta Google Places Details (New) con el lugarId de una sugerencia y el mismo token de sesión del autocompletar (Google cobra la captura como una sola sesión). Pide los componentes de la dirección y location, y devuelve calle, numeroExterior, colonia, codigoPostal, municipio y estado. Lo que Google no trae sale como cadena vacía y el estado se normaliza a uno de los 32 de México o queda vacío. Devuelve también ubicacion {lat,lng}, o null si faltan coordenadas numéricas finitas (HU-N104, ampliación posterior al MVP de D8 y T13). No se devuelve numeroInterior ni datos crudos de Google. Comparte con el autocompletar el límite de 30 peticiones por minuto por negocio. La llave de Google vive solo en la API.',
   })
   @ApiOkResponse({
     description: 'Domicilio separado por campos.',

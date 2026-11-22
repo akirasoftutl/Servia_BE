@@ -75,7 +75,16 @@ describe('LugaresController (Servia_BE#61)', () => {
     expect(Object.keys(respuestas).sort()).toEqual(
       ['200', '400', '401', '403', '429', '503'].sort(),
     );
-    for (const texto of ['numeroExterior', 'vacía', '32', 'D8', '30']) {
+    for (const texto of [
+      'numeroExterior',
+      'vacía',
+      '32',
+      'D8',
+      '30',
+      'ubicacion {lat,lng}',
+      'null',
+      'HU-N104',
+    ]) {
       expect(operacion.description).toContain(texto);
     }
     expect(respuestas[503].description).toContain(
