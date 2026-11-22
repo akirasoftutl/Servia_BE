@@ -247,15 +247,36 @@ describe('Mapa del negocio HTTP sin servicios externos (HU-C92/N103)', () => {
       await sinLlave.close();
     }
   });
-  it.each(['caido', 'lento'])('C6 convierte Google %s a 503', async (caso) => {
+  it('C6 convierte Google caido a 503', async () => {
     sembrar();
-    if (caso === 'caido')
-      http.mockResolvedValue(new Response(LLAVE, { status: 500 }));
-    else http.mockReturnValue(new Promise(() => {}));
+    http.mockResolvedValue(new Response(LLAVE, { status: 500 }));
     const r = await request(app.getHttpServer())
       .get('/negocios/n1/mapa')
       .expect(503);
     expect(r.body.message).toBe('No se pudo cargar el mapa.');
+  });
+  it('C6 convierte Google lento a 503 al agotar el límite', async () => {
+    sembrar();
+    let llamado!: () => void;
+    const esperandoGoogle = new Promise<void>((r) => (llamado = r));
+    http.mockImplementation(() => {
+      llamado();
+      return new Promise(() => {});
+    });
+    // Solo se simula setTimeout: el servidor HTTP y supertest siguen reales.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const respuesta = request(app.getHttpServer())
+        .get('/negocios/n1/mapa')
+        .then((r) => r);
+      await esperandoGoogle;
+      await vi.advanceTimersByTimeAsync(5000);
+      const r = await respuesta;
+      expect(r.status).toBe(503);
+      expect(r.body.message).toBe('No se pudo cargar el mapa.');
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('C7 conserva perfiles, ubicación, rutas con :id y cercanos', async () => {
     sembrar();
