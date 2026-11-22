@@ -1,3 +1,14 @@
+import type {
+  NegociosCercanosDto,
+  NegocioCercanoDto,
+  RespuestaNegociosCercanosDto,
+} from './dto/negocios-cercanos.dto.js';
+import {
+  celdasParaRadio,
+  distanciaKm,
+  codificarGeohash,
+  esCoordenadas,
+} from './geohash.util.js';
 import { esDireccionCompleta, leerDireccion } from './direccion.util.js';
 import {
   BadRequestException,
@@ -377,6 +388,14 @@ export class NegociosService {
       )
         datosCombinados.ubicacion = null;
     }
+
+    // HU-C93: ubicación y geohash se escriben juntos, también al invalidar el pin.
+    datosCombinados.geohash = esCoordenadas(datosCombinados.ubicacion)
+      ? codificarGeohash(
+          datosCombinados.ubicacion.lat,
+          datosCombinados.ubicacion.lng,
+        )
+      : null;
 
     const { perfilCompleto, camposFaltantes } =
       evaluarPerfilCompleto(datosCombinados);
@@ -1314,6 +1333,61 @@ export class NegociosService {
 
     categorias.sort((a, b) => a.orden - b.orden);
     return categorias;
+  }
+
+  /** HU-C93: lectura pública; el centro solo vive en esta llamada, sin logs ni escrituras. */
+  async listarCercanos(
+    filtro: NegociosCercanosDto,
+  ): Promise<RespuestaNegociosCercanosDto> {
+    const negocios = this.firebase.firestore().collection('negocios');
+    const candidatos = new Map<string, NegocioCercanoDto>();
+    for (const celda of celdasParaRadio(filtro, filtro.radioKm)) {
+      const snapshot = await negocios
+        .where('visible', '==', true)
+        .orderBy('geohash')
+        .startAt(celda)
+        .endAt(celda + '~')
+        .get();
+      for (const doc of snapshot.docs) {
+        const datos = doc.data();
+        // RN-08, RN-10, RN-11 y T10: visible manda; activo protege datos desactualizados.
+        if (
+          datos.visible !== true ||
+          datos.activo === false ||
+          !esCoordenadas(datos.ubicacion) ||
+          typeof datos.geohash !== 'string' ||
+          !/^[0-9bcdefghjkmnpqrstuvwxyz]{9}$/.test(datos.geohash)
+        )
+          continue;
+        const distancia = distanciaKm(filtro, datos.ubicacion);
+        if (distancia > filtro.radioKm) continue;
+        candidatos.set(doc.id, {
+          id: doc.id,
+          nombre: datos.nombre ?? '',
+          categoriaId: datos.categoriaId ?? null,
+          fotos: normalizarFotos(datos.fotos),
+          aceptaReservas:
+            datos.tieneHorario === true && datos.aceptaReservas === true,
+          distanciaKm: distancia,
+        });
+      }
+    }
+    // Ordenar ANTES de redondear y limitar: un mismo decimal no empata distancias reales.
+    return {
+      items: [...candidatos.values()]
+        .sort(
+          (a, b) => a.distanciaKm - b.distanciaKm || a.id.localeCompare(b.id),
+        )
+        .slice(0, 50)
+        .map((item) => ({
+          id: item.id,
+          nombre: item.nombre,
+          categoriaId: item.categoriaId,
+          fotos: item.fotos,
+          aceptaReservas: item.aceptaReservas,
+          distanciaKm: Number(item.distanciaKm.toFixed(1)),
+        })),
+    };
   }
 
   /**

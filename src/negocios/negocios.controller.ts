@@ -1,4 +1,8 @@
 import {
+  NegociosCercanosDto,
+  RespuestaNegociosCercanosDto,
+} from './dto/negocios-cercanos.dto.js';
+import {
   Body,
   Controller,
   Delete,
@@ -638,6 +642,24 @@ export class NegociosController {
     @Param('id') id: string,
   ): Promise<void> {
     return this.negociosService.quitarBloqueo(usuario, id);
+  }
+
+  @Publico()
+  @Get('cercanos')
+  @ApiOperation({
+    summary: 'Consultar negocios cercanos (HU-C93)',
+    description:
+      'Consulta pública: solo negocios visibles y activos (RN-08, RN-10, RN-11, T10), con ubicación y geohash. Radio por omisión 5 km, máximo 20 km; hasta 50 resultados por distancia ascendente, sin cursor. Incluye negocios con reservas pausadas. Las coordenadas del cliente no se guardan ni se registran; el geohash es interno.',
+  })
+  @ApiOkResponse({ type: RespuestaNegociosCercanosDto })
+  @ApiBadRequestResponse({
+    description:
+      'Latitud entre -90 y 90, longitud entre -180 y 180 y radio numérico mayor a 0 y hasta 20 km. Errores en español.',
+  })
+  async listarCercanos(
+    @Query() filtro: NegociosCercanosDto,
+  ): Promise<RespuestaNegociosCercanosDto> {
+    return this.negociosService.listarCercanos(filtro);
   }
 
   @Publico()

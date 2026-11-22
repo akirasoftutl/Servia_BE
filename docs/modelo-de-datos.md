@@ -192,6 +192,7 @@ El documento se crea al registrarse (MVP-02) con `nombre`, `telefono`, `perfilCo
 | `correoContacto` | string | Perfil completo | Correo público del negocio. |
 | `direccion` | map | Perfil completo | Dirección por campos: `calle`, `numeroExterior`, `numeroInterior` opcional, `colonia`, `codigoPostal`, `municipio` y `estado`. La dirección en texto sigue cubriendo RN-10 y D8; la API conserva compatibilidad con texto legado. |
 | `ubicacion` | map o null | No | Coordenadas numéricas `{ lat, lng }` opcionales (HU-N104); no es GeoPoint ni requisito de perfil completo. Ausente en negocios anteriores: la API devuelve `null`, sin migración. |
+| `geohash` | string o null | No | Índice interno HU-C93 de 9 caracteres, calculado a partir de `ubicacion` ya redondeada. No se expone en perfiles ni listados. Ausente en documentos anteriores al relleno. |
 | `zonaHoraria` | string | Sí | Zona horaria IANA para interpretar el horario local. Por defecto `America/Mexico_City`, la del sistema. |
 | `activo` | boolean | Sí | Indica si el negocio está activo. Si está en `false`, la API responde **403** y no permite registrar nuevos servicios (MVP-07). |
 | `perfilCompleto` | boolean | Sí | `true` cuando tiene nombre, descripción, categoría, teléfono, correo de contacto y dirección (RN-10, MVP-06). Sin perfil completo no puede crear servicios (MVP-07). |
@@ -235,6 +236,7 @@ D8 y RN-10 conservan sus requisitos: `ubicacion` no afecta `perfilCompleto`,
     "estado": "Guanajuato"
   },
   "ubicacion": { "lat": 21.123456, "lng": -101.678901 },
+  "geohash": "9ez8njrtj",
   "zonaHoraria": "America/Mexico_City",
   "activo": true,
   "perfilCompleto": true,
@@ -259,6 +261,67 @@ D8 y RN-10 conservan sus requisitos: `ubicacion` no afecta `perfilCompleto`,
   "actualizadoEn": "Timestamp"
 }
 ```
+
+### Geohash y negocios cercanos (HU-C93, T18)
+
+Función propia en `src/negocios/geohash.util.ts`, sin dependencias nuevas.
+`PUT /negocios/mio` escribe `ubicacion` y `geohash` juntos: calcula el hash con
+las coordenadas guardadas (6 decimales), lo actualiza al mover el pin y lo deja
+`null` al borrar la ubicación o cambiar la dirección sin enviar un pin nuevo.
+La misma dirección o una edición sin ubicación conserva el pin y su hash.
+El cliente no puede enviar `geohash`. Los perfiles propio, público y la respuesta
+del PUT nunca lo exponen. D8 y RN-10 mantienen el perfil completo por dirección
+textual; las coordenadas no se vuelven obligatorias para publicar.
+
+`GET /negocios/cercanos?lat=21.123456&lng=-101.678901&radioKm=5` es público.
+`lat` y `lng` son obligatorios, numéricos y finitos, con rangos [-90, 90] y
+[-180, 180]. `radioKm` es opcional (5 km por omisión), mayor que 0 y hasta 20;
+valores vacíos, no numéricos o fuera de rango producen **400 en español**.
+
+La consulta cubre la envolvente esférica con prefijos geohash de precisión
+adaptativa (también las celdas vecinas, polos y antimeridiano). Por cada celda
+aplica `where('visible', '==', true).orderBy('geohash').startAt(celda).endAt(celda + '~')`.
+Une por id, filtra la distancia real con Haversine (Tierra de radio 6371 km),
+descarta distancias mayores al radio, ordena antes de redondear y toma 50.
+La respuesta es `{ items }`, sin cursor; cada tarjeta conserva los campos de
+`NegocioPublicoDto` (`id`, `nombre`, `categoriaId`, `fotos`, `aceptaReservas`) y añade
+`distanciaKm` redondeada a un decimal. El JSON puede representar `1.0` como `1`.
+
+Solo aparecen `visible == true`, activos, con ubicación y geohash válidos
+(RN-08, RN-10, RN-11, T10). La pausa de reservas no los oculta: `aceptaReservas`
+se calcula con `tieneHorario` y `aceptaReservas`, como en el listado existente.
+La ruta fija se declara antes de `GET /negocios/{id}`. Las coordenadas del cliente
+solo viven durante el cálculo: no se persisten ni se registran en logs.
+
+#### Relleno de negocios existentes e índice
+
+El script `src/negocios/scripts/rellenar-geohash.ts` recorre páginas de 200
+negocios y calcula el hash únicamente cuando hay coordenadas válidas y el hash
+está ausente, es `null` o está vacío. Conserva todos los demás campos; omite los
+hashes existentes y ubicaciones inválidas o ausentes. Relee cada documento en
+una transacción para respetar ediciones concurrentes. Es idempotente: se puede
+repetir después de un fallo. El proceso usa únicamente `FirebaseService`, sin
+iniciar HTTP, semillas ni tareas programadas; imprime solo el total actualizado.
+
+Para ejecutarlo posteriormente en un entorno autorizado y configurado:
+
+```bash
+npm ci
+npm run build
+npm run rellenar:geohash
+```
+
+Para un emulador local, configurar `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`,
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` y `GCLOUD_PROJECT=demo-servia` antes del
+comando. No requiere Google Places ni nuevas credenciales para el emulador.
+No ejecutar contra producción sin coordinar el relleno con el despliegue.
+
+El índice compuesto `negocios: visible ASC, geohash ASC` está declarado en
+`firestore.indexes.json`. Desplegarlo desde la raíz de Servia_BE con
+`firebase deploy --only firestore` y esperar a que quede habilitado antes de
+usar la consulta; sin él Firestore de producción rechaza el rango con igualdad.
+El relleno y el despliegue real **no se ejecutaron** en la construcción de #121;
+las pruebas usan Firestore en memoria, que no verifica disponibilidad de índices.
 
 ### `palabrasClave`
 
@@ -722,6 +785,7 @@ firestore.indexes.json
 | `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
 | `tokens` (grupo de colecciones) | `token ASC` (`COLLECTION_GROUP`) | Buscar el token en todos los usuarios para que pertenezca a uno solo |
 | `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
+| `negocios` | `visible ASC`, `geohash ASC` | Negocios cercanos por rangos de geohash (HU-C93) |
 | `negocios` | `visible ASC`, `categoriaId ASC`, `nombre ASC` | Lista filtrada por categoría |
 | `negocios` | `visible ASC`, `palabrasClave CONTAINS`, `nombre ASC` | Búsqueda por palabra |
 | `negocios` | `visible ASC`, `categoriaId ASC`, `palabrasClave CONTAINS`, `nombre ASC` | Búsqueda por palabra y categoría |

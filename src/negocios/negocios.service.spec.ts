@@ -1,3 +1,4 @@
+import { codificarGeohash } from './geohash.util.js';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { UbicacionDto } from './dto/ubicacion.dto.js';
@@ -3742,4 +3743,144 @@ describe('HU-N104 ubicación del negocio', () => {
       }
     },
   );
+});
+
+describe('HU-C93 ubicación y geohash del perfil', () => {
+  const usuario: UsuarioAutenticado = { uid: 'geo', tipo: 'negocio' };
+  function preparar(existe = true) {
+    const db = new FirestoreEnMemoria();
+    if (existe)
+      db.sembrar('negocios/geo', {
+        nombre: 'Negocio',
+        descripcion: 'Servicios',
+        categoriaId: 'cabello-barba',
+        telefono: '4771234567',
+        correoContacto: 'correo@ejemplo.mx',
+        direccion,
+        activo: true,
+        visible: true,
+        tieneHorario: true,
+        ubicacion: { lat: 21, lng: -101 },
+        geohash: codificarGeohash(21, -101),
+      });
+    db.sembrar('negocios/geo/servicios/s1', { nombre: 'Corte', activo: true });
+    return {
+      db,
+      servicio: new NegociosService({
+        firestore: () => db,
+      } as unknown as FirebaseService),
+    };
+  }
+  it.each([true, false])(
+    'guarda geohash de coordenadas redondeadas, documento existente: %s',
+    async (existe) => {
+      const { db, servicio } = preparar(existe);
+      const respuesta = await servicio.actualizarPerfilMio(usuario, {
+        ubicacion: { lat: 21.1234567, lng: -101.6789019 },
+      });
+      expect(db.almacen.get('negocios/geo')).toMatchObject({
+        ubicacion: { lat: 21.123457, lng: -101.678902 },
+        geohash: codificarGeohash(21.123457, -101.678902),
+      });
+      expect(respuesta).not.toHaveProperty('geohash');
+    },
+  );
+  it('actualiza geohash y lo conserva al omitir ubicación o reenviar dirección igual', async () => {
+    const { db, servicio } = preparar();
+    const anterior = db.almacen.get('negocios/geo')!.geohash;
+    await servicio.actualizarPerfilMio(usuario, {
+      ubicacion: { lat: 20, lng: -100 },
+    });
+    expect(db.almacen.get('negocios/geo')!.geohash).toBe(
+      codificarGeohash(20, -100),
+    );
+    expect(db.almacen.get('negocios/geo')!.geohash).not.toBe(anterior);
+    await servicio.actualizarPerfilMio(usuario, { direccion });
+    expect(db.almacen.get('negocios/geo')!.geohash).toBe(
+      codificarGeohash(20, -100),
+    );
+    await servicio.actualizarPerfilMio(usuario, { descripcion: 'Actualizada' });
+    expect(db.almacen.get('negocios/geo')!.geohash).toBe(
+      codificarGeohash(20, -100),
+    );
+  });
+  it.each([true, false])(
+    'borra geohash al borrar pin o cambiar dirección, null explícito: %s',
+    async (explicito) => {
+      const { db, servicio } = preparar();
+      await servicio.actualizarPerfilMio(
+        usuario,
+        explicito
+          ? { ubicacion: null }
+          : { direccion: { ...direccion, calle: 'Nueva calle' } },
+      );
+      expect(db.almacen.get('negocios/geo')).toMatchObject({
+        ubicacion: null,
+        geohash: null,
+      });
+    },
+  );
+  it('no expone geohash en los perfiles propio ni público', async () => {
+    const { servicio } = preparar();
+    expect(await servicio.obtenerPerfilMio(usuario)).not.toHaveProperty(
+      'geohash',
+    );
+    expect(await servicio.obtenerNegocioPublico('geo')).not.toHaveProperty(
+      'geohash',
+    );
+  });
+});
+
+describe('HU-C93 consulta de rangos de geohash', () => {
+  it('usa visible, orderBy y ambos cursores por celda, deduplica e conserva distancia cero', async () => {
+    const ubicacion = { lat: 0, lng: 0 };
+    const consulta = {
+      where: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      startAt: vi.fn().mockReturnThis(),
+      endAt: vi.fn().mockReturnThis(),
+      get: vi.fn().mockResolvedValue({
+        docs: [
+          {
+            id: 'n1',
+            data: () => ({
+              nombre: 'Negocio',
+              visible: true,
+              ubicacion,
+              geohash: codificarGeohash(0, 0),
+              tieneHorario: false,
+              aceptaReservas: true,
+            }),
+          },
+        ],
+      }),
+    };
+    const servicio = new NegociosService({
+      firestore: () => ({ collection: () => consulta }),
+    } as unknown as FirebaseService);
+    const resultado = await servicio.listarCercanos({
+      lat: 0,
+      lng: 0,
+      radioKm: 5,
+    });
+    expect(resultado.items).toHaveLength(1);
+    expect(resultado.items[0]).toMatchObject({
+      id: 'n1',
+      distanciaKm: 0,
+      aceptaReservas: false,
+    });
+    expect(consulta.where).toHaveBeenCalledWith('visible', '==', true);
+    expect(consulta.orderBy).toHaveBeenCalledWith('geohash');
+    expect(consulta.startAt.mock.calls.length).toBe(
+      consulta.get.mock.calls.length,
+    );
+    expect(consulta.endAt.mock.calls.length).toBe(
+      consulta.get.mock.calls.length,
+    );
+    expect(consulta.startAt.mock.calls.length).toBeGreaterThan(1);
+    for (let i = 0; i < consulta.startAt.mock.calls.length; i++)
+      expect(consulta.endAt.mock.calls[i][0]).toBe(
+        consulta.startAt.mock.calls[i][0] + '~',
+      );
+  });
 });

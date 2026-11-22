@@ -129,6 +129,20 @@
           "order": "ASCENDING"
         },
         {
+          "fieldPath": "geohash",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "negocios",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "visible",
+          "order": "ASCENDING"
+        },
+        {
           "fieldPath": "categoriaId",
           "order": "ASCENDING"
         },
