@@ -19,7 +19,8 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "firebase emulators:exec --project demo-servia --only auth,firestore \"vitest run --config ./vitest.config.e2e.ts\"",
-    "seed:categorias": "nest start --entryFile negocios/scripts/sembrar-categorias"
+    "seed:categorias": "nest start --entryFile negocios/scripts/sembrar-categorias",
+    "rellenar:geohash": "node dist/negocios/scripts/rellenar-geohash.cli.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
