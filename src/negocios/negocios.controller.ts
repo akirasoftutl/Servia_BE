@@ -1,3 +1,6 @@
+import { MapaEstaticoService } from './mapa-estatico.service.js';
+import { MapaQueryDto } from './dto/mapa-query.dto.js';
+import { esCoordenadas } from './geohash.util.js';
 import {
   NegociosCercanosDto,
   RespuestaNegociosCercanosDto,
@@ -10,6 +13,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  NotFoundException,
   Patch,
   Put,
   Res,
@@ -31,6 +35,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiParam,
+  ApiProduces,
   ApiOperation,
   ApiPayloadTooLargeResponse,
   ApiServiceUnavailableResponse,
@@ -92,6 +97,7 @@ export class NegociosController {
     private readonly negociosService: NegociosService,
     private readonly disponibilidadService: DisponibilidadService,
     private readonly resumenNegocioService: ResumenNegocioService,
+    private readonly mapaEstaticoService: MapaEstaticoService,
   ) {}
 
   @Get('mio')
@@ -660,6 +666,58 @@ export class NegociosController {
     @Query() filtro: NegociosCercanosDto,
   ): Promise<RespuestaNegociosCercanosDto> {
     return this.negociosService.listarCercanos(filtro);
+  }
+
+  @Publico()
+  @Get(':id/mapa')
+  @ApiOperation({
+    summary: 'Consultar el mapa público del negocio (HU-C92)',
+    description:
+      'Usa únicamente la ubicación guardada de un negocio visible y activo (RN-08). Caché pública de 24 horas; sin coordenadas del cliente.',
+  })
+  @ApiProduces('image/png')
+  @ApiParam({ name: 'id', description: 'Identificador del negocio' })
+  @ApiOkResponse({
+    description: 'Imagen PNG con el marcador del negocio.',
+    schema: { type: 'string', format: 'binary' },
+    headers: {
+      'Cache-Control': {
+        schema: { type: 'string', example: 'public, max-age=86400' },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description:
+      'Ancho y alto deben ser enteros entre 100 y 640; zoom entre 10 y 19.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Negocio no encontrado o no está disponible. / Este negocio no tiene ubicación en el mapa.',
+  })
+  @ApiServiceUnavailableResponse({ description: 'No se pudo cargar el mapa.' })
+  async obtenerMapaPublico(
+    @Param('id') id: string,
+    @Query() opciones: MapaQueryDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const perfil = await this.negociosService.obtenerNegocioPublico(id);
+    await this.enviarMapa(perfil.ubicacion, opciones, res);
+  }
+
+  // Solo usa la ubicación guardada (T18); si falta o no es válida, no llama a Google.
+  private async enviarMapa(
+    ubicacion: unknown,
+    opciones: MapaQueryDto,
+    res: Response,
+  ): Promise<void> {
+    if (!esCoordenadas(ubicacion))
+      throw new NotFoundException(
+        'Este negocio no tiene ubicación en el mapa.',
+      );
+    const imagen = await this.mapaEstaticoService.obtener(ubicacion, opciones);
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(imagen);
   }
 
   @Publico()
