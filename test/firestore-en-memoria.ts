@@ -200,6 +200,8 @@ class Consulta {
     private readonly grupo?: string,
     private readonly ordenes: Orden[] = [],
     private readonly posterior?: unknown[],
+    private readonly inicio?: unknown[],
+    private readonly hasta?: unknown[],
   ) {}
 
   where(campo: string, operador: string, valor: unknown): Consulta {
@@ -211,6 +213,8 @@ class Consulta {
       this.grupo,
       this.ordenes,
       this.posterior,
+      this.inicio,
+      this.hasta,
     );
   }
 
@@ -224,6 +228,8 @@ class Consulta {
       this.grupo,
       [...this.ordenes, [nombre, direccion]],
       this.posterior,
+      this.inicio,
+      this.hasta,
     );
   }
 
@@ -235,6 +241,36 @@ class Consulta {
       this.limite,
       this.grupo,
       this.ordenes,
+      valores,
+      this.inicio,
+      this.hasta,
+    );
+  }
+
+  startAt(...valores: unknown[]): Consulta {
+    return new Consulta(
+      this.db,
+      this.ruta,
+      this.filtros,
+      this.limite,
+      this.grupo,
+      this.ordenes,
+      this.posterior,
+      valores,
+      this.hasta,
+    );
+  }
+
+  endAt(...valores: unknown[]): Consulta {
+    return new Consulta(
+      this.db,
+      this.ruta,
+      this.filtros,
+      this.limite,
+      this.grupo,
+      this.ordenes,
+      this.posterior,
+      this.inicio,
       valores,
     );
   }
@@ -248,6 +284,8 @@ class Consulta {
       this.grupo,
       this.ordenes,
       this.posterior,
+      this.inicio,
+      this.hasta,
     );
   }
 
@@ -307,6 +345,25 @@ class Consulta {
             direcciones,
           ) > 0,
       );
+    }
+
+    for (const [borde, esInicio] of [
+      [this.inicio, true],
+      [this.hasta, false],
+    ] as const) {
+      if (!borde?.length) continue;
+      const referencia = esInstantanea(borde[0])
+        ? this.claveDe(borde[0].data() ?? {}, borde[0].id, campos)
+        : borde.map(comparable);
+      resultado = resultado.filter(({ datos, ruta }) => {
+        const clave = this.claveDe(datos, ruta.split('/').at(-1)!, campos);
+        const comparacion = compararClaves(
+          clave.slice(0, referencia.length),
+          referencia,
+          direcciones,
+        );
+        return esInicio ? comparacion >= 0 : comparacion <= 0;
+      });
     }
 
     const pagina =

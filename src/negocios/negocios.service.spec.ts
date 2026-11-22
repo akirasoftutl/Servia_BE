@@ -3830,3 +3830,57 @@ describe('HU-C93 ubicación y geohash del perfil', () => {
     );
   });
 });
+
+describe('HU-C93 consulta de rangos de geohash', () => {
+  it('usa visible, orderBy y ambos cursores por celda, deduplica e conserva distancia cero', async () => {
+    const ubicacion = { lat: 0, lng: 0 };
+    const consulta = {
+      where: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      startAt: vi.fn().mockReturnThis(),
+      endAt: vi.fn().mockReturnThis(),
+      get: vi.fn().mockResolvedValue({
+        docs: [
+          {
+            id: 'n1',
+            data: () => ({
+              nombre: 'Negocio',
+              visible: true,
+              ubicacion,
+              geohash: codificarGeohash(0, 0),
+              tieneHorario: false,
+              aceptaReservas: true,
+            }),
+          },
+        ],
+      }),
+    };
+    const servicio = new NegociosService({
+      firestore: () => ({ collection: () => consulta }),
+    } as unknown as FirebaseService);
+    const resultado = await servicio.listarCercanos({
+      lat: 0,
+      lng: 0,
+      radioKm: 5,
+    });
+    expect(resultado.items).toHaveLength(1);
+    expect(resultado.items[0]).toMatchObject({
+      id: 'n1',
+      distanciaKm: 0,
+      aceptaReservas: false,
+    });
+    expect(consulta.where).toHaveBeenCalledWith('visible', '==', true);
+    expect(consulta.orderBy).toHaveBeenCalledWith('geohash');
+    expect(consulta.startAt.mock.calls.length).toBe(
+      consulta.get.mock.calls.length,
+    );
+    expect(consulta.endAt.mock.calls.length).toBe(
+      consulta.get.mock.calls.length,
+    );
+    expect(consulta.startAt.mock.calls.length).toBeGreaterThan(1);
+    for (let i = 0; i < consulta.startAt.mock.calls.length; i++)
+      expect(consulta.endAt.mock.calls[i][0]).toBe(
+        consulta.startAt.mock.calls[i][0] + '~',
+      );
+  });
+});

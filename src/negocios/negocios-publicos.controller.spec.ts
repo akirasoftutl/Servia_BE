@@ -61,3 +61,20 @@ it('C6 documenta MVP-14, reglas y errores, y delega los filtros', async () => {
   expect(await controlador.listar(filtro)).toBe(resultado);
   expect(listar).toHaveBeenCalledExactlyOnceWith(filtro);
 });
+
+it('HU-C93 declara cercanos pública antes de :id y documenta su contrato', async () => {
+  const { NegociosController } = await import('./negocios.controller.js');
+  const prototipo = NegociosController.prototype;
+  const metodo = Object.getOwnPropertyDescriptor(prototipo, 'listarCercanos')!
+    .value as () => void;
+  const objetivos = [metodo, NegociosController];
+  expect(new Reflector().getAllAndOverride(ES_PUBLICO, objetivos)).toBe(true);
+  expect(Reflect.getMetadata('path', metodo)).toBe('cercanos');
+  const metodos = Object.getOwnPropertyNames(prototipo);
+  expect(metodos.indexOf('listarCercanos')).toBeLessThan(
+    metodos.indexOf('obtenerNegocioPublico'),
+  );
+  const operacion = Reflect.getMetadata('swagger/apiOperation', metodo);
+  expect(operacion.summary).toContain('HU-C93');
+  expect(operacion.description).toContain('no se guardan ni se registran');
+});
