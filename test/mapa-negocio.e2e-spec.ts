@@ -139,6 +139,57 @@ describe('Mapa del negocio HTTP sin servicios externos (HU-C92/N103)', () => {
       expect(http).not.toHaveBeenCalled();
     },
   );
+  it('C3 mio/mapa entrega el mapa propio aunque no sea visible, sin caché compartida', async () => {
+    sembrar('n1', {
+      visible: false,
+      perfilCompleto: false,
+      ubicacion: { lat: 20.5, lng: -100.25 },
+    });
+    const r = await request(app.getHttpServer())
+      .get('/negocios/mio/mapa')
+      .query({ ancho: 300, alto: 200, zoom: 14 })
+      .set('Authorization', 'Bearer negocio')
+      .expect(200)
+      .expect('Content-Type', /image\/png/)
+      .expect('Cache-Control', 'private, no-store');
+    expect(r.body).toEqual(PNG);
+    const url = new URL(http.mock.calls[0][0] as string);
+    expect(url.searchParams.get('markers')).toBe('20.5,-100.25');
+    expect(url.searchParams.get('size')).toBe('300x200');
+    expect(url.searchParams.get('zoom')).toBe('14');
+  });
+  it('C3 mio/mapa sin ubicación responde 404 sin Google', async () => {
+    sembrar('n1', { visible: false, ubicacion: null });
+    const r = await request(app.getHttpServer())
+      .get('/negocios/mio/mapa')
+      .set('Authorization', 'Bearer negocio')
+      .expect(404);
+    expect(r.body.message).toBe(SIN_UBICACION);
+    expect(http).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['cliente', 403],
+    [null, 401],
+  ] as const)(
+    'C3 mio/mapa con cuenta %s responde %i sin Google',
+    async (token, estado) => {
+      sembrar();
+      const peticion = request(app.getHttpServer()).get('/negocios/mio/mapa');
+      if (token) peticion.set('Authorization', `Bearer ${token}`);
+      await peticion.expect(estado);
+      expect(http).not.toHaveBeenCalled();
+    },
+  );
+  it('C4 mio/mapa también rechaza zoom fuera de rango sin Google', async () => {
+    sembrar();
+    const r = await request(app.getHttpServer())
+      .get('/negocios/mio/mapa')
+      .query({ zoom: 99 })
+      .set('Authorization', 'Bearer negocio')
+      .expect(400);
+    expect(r.body.message).toEqual(['El zoom debe estar entre 10 y 19.']);
+    expect(http).not.toHaveBeenCalled();
+  });
   it.each([
     ...['ancho', 'alto'].flatMap((c) =>
       [99, 641, 1.5, 'texto', '', ' ', ['100', '200']].map((v) => ({ [c]: v })),
@@ -272,5 +323,9 @@ describe('Mapa del negocio HTTP sin servicios externos (HU-C92/N103)', () => {
     );
     for (const estado of [400, 404, 503])
       expect(ruta.responses[estado]).toBeDefined();
+    const mio = doc.paths['/negocios/mio/mapa'].get!;
+    expect(mio.responses[200]).toHaveProperty('content.image/png');
+    for (const estado of [400, 401, 403, 404, 503])
+      expect(mio.responses[estado]).toBeDefined();
   });
 });
