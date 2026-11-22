@@ -443,6 +443,76 @@ describe('Dirección del negocio por HTTP, sin servicios externos', () => {
     }
   });
 
+  it.each([{ lat: 21, lng: -101 }, null, undefined])(
+    'HU-N104 C6 perfiles propio y público exponen ubicación %j sin escribir',
+    async (ubicacion) => {
+      datos = {
+        ...base,
+        direccion,
+        ...(ubicacion === undefined ? {} : { ubicacion }),
+      };
+      const anterior = { ...datos };
+      for (const ruta of ['/negocios/mio', '/negocios/n1']) {
+        const peticion = request(app.getHttpServer()).get(ruta);
+        if (ruta.endsWith('mio'))
+          peticion.set('Authorization', 'Bearer negocio');
+        const respuesta = await peticion.expect(200);
+        expect(respuesta.body.ubicacion).toEqual(ubicacion ?? null);
+      }
+      expect(escritura).not.toHaveBeenCalled();
+      expect(datos).toEqual(anterior);
+    },
+  );
+
+  it.each([
+    { activo: false, visible: true },
+    { activo: true, visible: false },
+    { activo: false, visible: false },
+    { activo: true, visible: undefined },
+  ])(
+    'HU-N104 C9 404 público con ubicación si no está disponible %j',
+    async (estado) => {
+      datos = {
+        ...base,
+        ...estado,
+        direccion,
+        ubicacion: { lat: 21, lng: -101 },
+      };
+      const respuesta = await request(app.getHttpServer())
+        .get('/negocios/n1')
+        .expect(404);
+      expect(respuesta.body.message).toBe(
+        'Negocio no encontrado o no está disponible.',
+      );
+      expect(respuesta.body).not.toHaveProperty('ubicacion');
+      expect(escritura).not.toHaveBeenCalled();
+    },
+  );
+
+  it('HU-N104 C6 Swagger expone el mapa nullable en ambos perfiles', () => {
+    const documento = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().setTitle('HU-N104').setVersion('1').build(),
+    );
+    const schemas = documento.components!.schemas!;
+    for (const nombre of ['RespuestaPerfilDto', 'RespuestaNegocioPublicoDto']) {
+      expect(schemas[nombre]).toHaveProperty(
+        'properties.ubicacion.nullable',
+        true,
+      );
+      expect(schemas[nombre]).toHaveProperty('properties.ubicacion.allOf', [
+        { $ref: '#/components/schemas/UbicacionDto' },
+      ]);
+    }
+    expect(schemas.UbicacionDto).toMatchObject({
+      required: ['lat', 'lng'],
+      properties: {
+        lat: { type: 'number', minimum: 14.5, maximum: 32.8 },
+        lng: { type: 'number', minimum: -118.5, maximum: -86.5 },
+      },
+    });
+  });
+
   it('Swagger publica el objeto, las restricciones y direccionTexto en ambas respuestas', () => {
     const documento = SwaggerModule.createDocument(
       app,

@@ -94,7 +94,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Consultar el perfil del negocio propio',
     description:
-      'Devuelve el perfil del negocio de la cuenta autenticada con su estado de perfilCompleto y la lista de campos que faltan (RN-06, RN-07, RN-10).',
+      'Devuelve el perfil del negocio de la cuenta autenticada con ubicacion {lat,lng} o null (HU-N104), su estado de perfilCompleto y la lista de campos que faltan (RN-06, RN-07, RN-10).',
   })
   @ApiOkResponse({
     description: 'Perfil del negocio obtenido exitosamente.',
@@ -645,7 +645,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Consultar el perfil público de un negocio',
     description:
-      'Devuelve el perfil público de un negocio visible: sus datos, su horario de la semana y si acepta reservas ahora. Solo responde para negocios visibles y activos (RN-08, RN-11, RN-14, RN-25).',
+      'Devuelve el perfil público de un negocio visible: sus datos, ubicacion {lat,lng} o null si nunca se registró (HU-N104), su horario de la semana y si acepta reservas ahora. Solo responde para negocios visibles y activos (RN-08, RN-11, RN-14, RN-25).',
   })
   @ApiParam({
     name: 'id',

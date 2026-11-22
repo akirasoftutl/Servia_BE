@@ -1388,6 +1388,7 @@ export class NegociosService {
       categoriaId: datos.categoriaId ?? '',
       categoria: datos.categoriaId ?? '',
       ...leerDireccion(datos),
+      ubicacion: datos.ubicacion ?? null,
       telefono: datos.telefono ?? '',
       correoContacto: datos.correoContacto || undefined,
       aceptaReservas,
