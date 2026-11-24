@@ -30,6 +30,10 @@ import type {
 } from './dto/respuesta-detalle-reserva-negocio.dto.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
 import { NotificacionesService } from '../notificaciones/notificaciones.service.js';
+import {
+  contactoDeCliente,
+  type ContactoCliente,
+} from '../usuarios/cliente-eliminado.util.js';
 import type { RechazarReservaDto } from './dto/rechazar-reserva.dto.js';
 import {
   type HorarioSemanal,
@@ -198,21 +202,10 @@ export class ReservasNegocioService {
         .collection('usuarios')
         .doc(clienteUid)
         .get();
-      if (usuarioSnapshot.exists) {
-        const datosUsuario = usuarioSnapshot.data() ?? {};
-        cliente = {
-          nombre:
-            typeof datosUsuario.nombre === 'string' ? datosUsuario.nombre : '',
-          telefono:
-            typeof datosUsuario.telefono === 'string'
-              ? datosUsuario.telefono
-              : null,
-          correo:
-            typeof datosUsuario.correo === 'string'
-              ? datosUsuario.correo
-              : null,
-        };
-      }
+      // HU-C14: sin documento, el cliente eliminó su cuenta (RN-46).
+      cliente = contactoDeCliente(
+        usuarioSnapshot.exists ? usuarioSnapshot.data() : undefined,
+      );
     }
 
     return {
@@ -542,61 +535,63 @@ export class ReservasNegocioService {
     const db = this.firebase.firestore();
     const reservaRef = db.collection('reservas').doc(id);
 
-    const { resultado, aviso } = await db.runTransaction(async (transaction) => {
-      const documento = await transaction.get(reservaRef);
-      const datos = documento.data() ?? {};
+    const { resultado, aviso } = await db.runTransaction(
+      async (transaction) => {
+        const documento = await transaction.get(reservaRef);
+        const datos = documento.data() ?? {};
 
-      if (!documento.exists || datos.negocioId !== negocioId) {
-        throw new NotFoundException('Reserva no encontrada.');
-      }
+        if (!documento.exists || datos.negocioId !== negocioId) {
+          throw new NotFoundException('Reserva no encontrada.');
+        }
 
-      const ahora = new Date();
-      const estado = estadoEfectivo(datos, ahora);
+        const ahora = new Date();
+        const estado = estadoEfectivo(datos, ahora);
 
-      if (estado === ROL_PENDIENTE) {
-        throw new ConflictException(
-          'Las solicitudes pendientes no se cancelan: recházala.',
-        );
-      }
-      if (estado !== 'confirmada') {
-        throw new ConflictException(
-          `Esta reserva ya no se puede cancelar porque está ${estado}.`,
-        );
-      }
+        if (estado === ROL_PENDIENTE) {
+          throw new ConflictException(
+            'Las solicitudes pendientes no se cancelan: recházala.',
+          );
+        }
+        if (estado !== 'confirmada') {
+          throw new ConflictException(
+            `Esta reserva ya no se puede cancelar porque está ${estado}.`,
+          );
+        }
 
-      const inicio = fechaAUtc(datos.inicio);
-      if (!inicio || inicio.getTime() <= ahora.getTime()) {
-        throw new ConflictException(
-          'La cita ya comenzó; esta reserva ya no se puede cancelar.',
-        );
-      }
+        const inicio = fechaAUtc(datos.inicio);
+        if (!inicio || inicio.getTime() <= ahora.getTime()) {
+          throw new ConflictException(
+            'La cita ya comenzó; esta reserva ya no se puede cancelar.',
+          );
+        }
 
-      transaction.update(reservaRef, {
-        estado: 'cancelada',
-        motivo,
-        canceladaPor: 'negocio',
-        canceladaEn: ahora,
-        actualizadaEn: ahora,
-      });
-
-      const folio = typeof datos.folio === 'string' ? datos.folio : '';
-      return {
-        resultado: {
-          id,
-          folio,
+        transaction.update(reservaRef, {
           estado: 'cancelada',
           motivo,
           canceladaPor: 'negocio',
-          canceladaEn: ahora.toISOString(),
-        },
-        aviso: {
-          uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
-          folio,
-          servicioNombre: servicioDe(datos.servicio).nombre,
-          inicio,
-        },
-      };
-    });
+          canceladaEn: ahora,
+          actualizadaEn: ahora,
+        });
+
+        const folio = typeof datos.folio === 'string' ? datos.folio : '';
+        return {
+          resultado: {
+            id,
+            folio,
+            estado: 'cancelada',
+            motivo,
+            canceladaPor: 'negocio',
+            canceladaEn: ahora.toISOString(),
+          },
+          aviso: {
+            uid: typeof datos.clienteUid === 'string' ? datos.clienteUid : '',
+            folio,
+            servicioNombre: servicioDe(datos.servicio).nombre,
+            inicio,
+          },
+        };
+      },
+    );
 
     // MVP-28: el aviso se crea después de la transacción y no rompe la operación.
     if (this.notificaciones && aviso.uid) {
@@ -662,7 +657,9 @@ export class ReservasNegocioService {
       const clienteDoc = clienteUid
         ? await transaction.get(db.collection('usuarios').doc(clienteUid))
         : undefined;
-      const cliente = clienteDoc?.data() ?? {};
+      const cliente: ContactoCliente = clienteDoc
+        ? contactoDeCliente(clienteDoc.exists ? clienteDoc.data() : undefined)
+        : { nombre: '', telefono: null, correo: null };
       transaction.update(reservaRef, {
         estado: 'completada',
         completadaEn: ahora,
@@ -675,12 +672,7 @@ export class ReservasNegocioService {
         inicio: inicio.toISOString(),
         fin: fechaAUtc(datos.fin)?.toISOString() ?? '',
         servicio: servicioDe(datos.servicio),
-        cliente: {
-          nombre: typeof cliente.nombre === 'string' ? cliente.nombre : '',
-          telefono:
-            typeof cliente.telefono === 'string' ? cliente.telefono : null,
-          correo: typeof cliente.correo === 'string' ? cliente.correo : null,
-        },
+        cliente,
         venceEn: fechaAUtc(datos.venceEn)?.toISOString() ?? null,
         segundosRestantes: null,
         observaciones:
@@ -1025,15 +1017,11 @@ export class ReservasNegocioService {
     const entradas = await Promise.all(
       ids.map(async (id) => {
         const snapshot = await usuarios.doc(id).get();
-        const datos = snapshot.exists ? (snapshot.data() ?? {}) : {};
-        return [
-          id,
-          {
-            nombre: typeof datos.nombre === 'string' ? datos.nombre : '',
-            telefono:
-              typeof datos.telefono === 'string' ? datos.telefono : null,
-          },
-        ] as const;
+        // HU-C14: sin documento, el cliente eliminó su cuenta (RN-46).
+        const { nombre, telefono } = contactoDeCliente(
+          snapshot.exists ? snapshot.data() : undefined,
+        );
+        return [id, { nombre, telefono }] as const;
       }),
     );
 

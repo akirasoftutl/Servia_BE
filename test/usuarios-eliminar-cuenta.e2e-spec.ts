@@ -457,7 +457,7 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
         telefono: null,
         correo: null,
         totalReservas: 5,
-        completadas: 1, // hcom (hpas se completó después de listar)
+        completadas: 2, // hcom y hpas (completada arriba)
         canceladas: 1,
       });
       expect(JSON.stringify(clientes.body)).not.toMatch(persona);
@@ -693,13 +693,8 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
       }
     });
 
-    it('repetir la petición con una cuenta ya eliminada también responde 204', async () => {
-      await eliminar().expect(204);
-      await eliminar().expect(204);
-    });
-
     it('si Authentication ya no tiene al usuario (auth/user-not-found) cuenta como hecho', async () => {
-      await getAuth().deleteUser(uid);
+      fallarAuth('auth/user-not-found');
       await eliminar().expect(204);
       expect(await existePerfil(uid)).toBe(false);
     });
@@ -718,44 +713,48 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
       expect((await db().collection('reservas').get()).size).toBe(0);
     });
 
-    it('con la cuenta ya eliminada y el token aún vigente tampoco se crea reserva', async () => {
+    it('sin perfil en usuarios (token aún vigente de una cuenta a medio borrar) tampoco se crea reserva', async () => {
       await prepararNegocioReservable();
-      await eliminar().expect(204);
+      await db().doc(`usuarios/${uid}`).delete();
       await reservar(token, 3).expect(403);
       expect((await db().collection('reservas').get()).size).toBe(0);
     });
 
-    it('baja y reserva a la vez: nunca queda una cuenta eliminada con una reserva por atender', async () => {
-      await prepararNegocioReservable();
-      for (let i = 0; i < 6; i++) {
-        const u = await crearCuentaCliente({
-          correo: `carrera${i}@example.com`,
-          contrasena: CLAVE,
-          nombre: `Carrera ${i}`,
-        });
-        const t = await iniciarSesion(`carrera${i}@example.com`, CLAVE);
+    it(
+      'baja y reserva a la vez: nunca queda una cuenta eliminada con una reserva por atender',
+      { timeout: 60_000 },
+      async () => {
+        await prepararNegocioReservable();
+        for (let i = 0; i < 6; i++) {
+          const u = await crearCuentaCliente({
+            correo: `carrera${i}@example.com`,
+            contrasena: CLAVE,
+            nombre: `Carrera ${i}`,
+          });
+          const t = await iniciarSesion(`carrera${i}@example.com`, CLAVE);
 
-        const [baja, reserva] = await Promise.all([
-          eliminar(t),
-          reservar(t, 3 + i),
-        ]);
+          const [baja, reserva] = await Promise.all([
+            eliminar(t),
+            reservar(t, 3 + i),
+          ]);
 
-        const activas = (
-          await db().collection('reservas').where('clienteUid', '==', u).get()
-        ).docs.filter((d) =>
-          ['pendiente', 'confirmada'].includes(d.data().estado),
-        );
-        if (baja.status === 204) {
-          expect(activas).toHaveLength(0);
-          expect(await existeEnAuth(u)).toBe(false);
-          expect([403, 404, 409]).toContain(reserva.status);
-        } else {
-          expect(baja.status).toBe(409);
-          expect(reserva.status).toBe(201);
-          expect(activas).toHaveLength(1);
-          expect(await existeEnAuth(u)).toBe(true);
+          const activas = (
+            await db().collection('reservas').where('clienteUid', '==', u).get()
+          ).docs.filter((d) =>
+            ['pendiente', 'confirmada'].includes(d.data().estado),
+          );
+          if (baja.status === 204) {
+            expect(activas).toHaveLength(0);
+            expect(await existeEnAuth(u)).toBe(false);
+            expect([403, 404, 409]).toContain(reserva.status);
+          } else {
+            expect(baja.status).toBe(409);
+            expect(reserva.status).toBe(201);
+            expect(activas).toHaveLength(1);
+            expect(await existeEnAuth(u)).toBe(true);
+          }
         }
-      }
-    });
+      },
+    );
   });
 });

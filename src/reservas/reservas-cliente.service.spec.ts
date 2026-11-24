@@ -400,7 +400,8 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
   });
 
   it('responde 401 sin usuario y toma el cliente del token', async () => {
-    const { servicio, reservas } = preparar();
+    const { db, servicio, reservas } = preparar();
+    db.sembrar('usuarios/token-uid', { tipo: 'cliente', nombre: 'Token' });
     await expect(servicio.crear(undefined, solicitud())).rejects.toBeInstanceOf(
       UnauthorizedException,
     );

@@ -12,6 +12,7 @@ import {
   servicioDe,
 } from '../reservas/estado-efectivo.util.js';
 import { fechaAUtc } from '../reservas/fechas-reserva.util.js';
+import { contactoDeCliente } from '../usuarios/cliente-eliminado.util.js';
 import {
   ListarClientesNegocioDto,
   ListarHistorialClienteDto,
@@ -213,13 +214,11 @@ export class ClientesNegocioService {
       const lote = clientes.slice(i, i + 100);
       const usuarios = await db.getAll(
         ...lote.map((c) => db.collection('usuarios').doc(c.clienteUid)),
-        { fieldMask: ['nombre', 'telefono', 'correo'] },
+        { fieldMask: ['nombre', 'telefono', 'correo', 'eliminandoEn'] },
       );
       usuarios.forEach((doc, j) => {
-        const d = doc.data() ?? {};
-        lote[j].nombre = typeof d.nombre === 'string' ? d.nombre : '';
-        lote[j].telefono = typeof d.telefono === 'string' ? d.telefono : null;
-        lote[j].correo = typeof d.correo === 'string' ? d.correo : null;
+        // HU-C14: sin documento, el cliente eliminó su cuenta (RN-46).
+        Object.assign(lote[j], contactoDeCliente(doc.data()));
       });
     }
     return clientes;
