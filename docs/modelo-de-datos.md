@@ -428,7 +428,8 @@ Une por id, filtra la distancia real con Haversine (Tierra de radio 6371 km),
 descarta distancias mayores al radio, ordena antes de redondear y toma 50.
 La respuesta es `{ items }`, sin cursor; cada tarjeta conserva los campos de
 `NegocioPublicoDto` (`id`, `nombre`, `categoriaId`, `fotos`, `aceptaReservas`) y añade
-`distanciaKm` redondeada a un decimal. El JSON puede representar `1.0` como `1`.
+`ubicacion` (`{ lat, lng }`, o `null` si no es válida) y `distanciaKm` redondeada a un
+decimal. Nunca expone `geohash`. El JSON puede representar `1.0` como `1`.
 
 Solo aparecen `visible == true`, activos, con ubicación y geohash válidos
 (RN-08, RN-10, RN-11, T10). La pausa de reservas no los oculta: `aceptaReservas`
