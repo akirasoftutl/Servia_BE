@@ -33,7 +33,8 @@ La API (`Servia_BE`) es la única pieza autorizada para escribir en Firestore. L
 
 ```text
 usuarios/{uid}
-    └── tokens/{token}
+    ├── tokens/{token}
+    └── favoritos/{negocioId}
 
 categorias/{id}
 
@@ -126,6 +127,38 @@ La API utiliza estos documentos para enviar notificaciones push mediante Firebas
 - Los tokens que FCM rechaza como no registrados o inválidos también se marcan con `activo: false`.
 - El push usa `notification { title, body }` para que Android lo muestre con la app cerrada y `data { tipo, reservaId, notificacionId }` para que la app navegue al detalle.
 - En los tokens de plataforma `web`, el push del negocio incluye además `webpush.notification.icon: "/pwa-192x192.png"` (MVP-29). Los tokens nativos ignoran esa configuración.
+
+---
+
+## 5.1 `usuarios/{uid}/favoritos/{negocioId}`
+
+Negocios que un cliente guardó como favoritos (HU-C81 a C83, T17, Servia_BE#111). Solo existe en cuentas de cliente. Los favoritos de **servicios** (HU-C84) son otra issue y no están en este modelo todavía.
+
+El ID del documento es el **id del negocio**: así un negocio no se puede guardar dos veces. El `uid` del dueño de la subcolección sale siempre del token de la sesión, nunca del cuerpo ni de la ruta, y cada cliente solo lee y escribe los suyos (RN-46).
+
+### Campos
+
+| Campo | Tipo | Requerido | Descripción |
+|---|---|---:|---|
+| `negocioId` | string | Sí | Id del negocio (igual al ID del documento). |
+| `creadoEn` | timestamp | Sí | Cuándo se guardó. Define el orden de la lista (más reciente primero). |
+
+```json
+{
+  "negocioId": "uidDelNegocio",
+  "creadoEn": "Timestamp"
+}
+```
+
+### Reglas
+
+- `PUT /favoritos/negocios/{negocioId}` crea el documento en una **transacción** que lee el negocio, el favorito y los favoritos guardados. Repetirlo no escribe: no duplica ni cambia `creadoEn`.
+- Solo se puede guardar un negocio que existe y es visible (`visible == true` y `activo != false`; RN-08, RN-10, RN-11, T10). Si no, 404 «Negocio no encontrado o no está disponible.» y no se escribe nada. Un id inválido (vacío, con `/`, `.`, `..` o de la forma `__x__`) también da 404 sin tocar Firestore.
+- **Tope técnico: 100 favoritos por cliente** (constante `MAX_FAVORITOS_NEGOCIOS` en `src/favoritos/favoritos.constantes.ts`, único lugar donde vive el número). **Es una propuesta de la issue, por confirmar con el PO** (T17). Con el tope alcanzado, guardar uno nuevo responde 409 sin escribir; repetir uno ya guardado sigue dando 204. La transacción evita que altas simultáneas lo superen.
+- `GET /favoritos/negocios` lee los favoritos (`orderBy creadoEn DESC`, máximo el tope) y los negocios con un solo `getAll`. Devuelve `id`, `nombre`, `categoriaId`, `fotos` y `aceptaReservas` (la misma forma que `NegocioPublicoDto`; ningún dato privado del negocio) y **omite** los negocios que ya no existen o no son visibles. No borra esos favoritos: si el negocio vuelve a ser visible, reaparece.
+- `DELETE /favoritos/negocios/{negocioId}` borra el favorito propio y responde 204 siempre, aunque no existiera o el negocio ya no sea visible.
+- Sin índice compuesto nuevo: la consulta ordena por un solo campo dentro de la subcolección. Firestore administra ese índice simple. El emulador no valida índices.
+- `firestore.rules` no lista esta subcolección, así que las apps no pueden leerla ni escribirla directamente; solo la API (T3).
 
 ---
 
@@ -643,6 +676,7 @@ La API crea las notificaciones y envía el push correspondiente mediante FCM.
 usuarios
    │
    ├── 1:N tokens
+   ├── 1:N favoritos (solo clientes; el ID es el negocioId)
    │
    └── 1:1 con negocio: el ID del negocio es el uid del dueño
 
@@ -767,6 +801,16 @@ orderBy creadaEn DESC
 ```
 
 Los no leídos se cuentan con `uid == <uid>` y `leida == false`.
+
+### 14.7 Favoritos de un cliente
+
+```text
+usuarios/{uid}/favoritos
+orderBy creadoEn DESC
+limit 100        (MAX_FAVORITOS_NEGOCIOS, por confirmar con el PO)
+```
+
+Después se leen los negocios con `getAll` y se descartan los no visibles. No requiere índice compuesto.
 
 ---
 
