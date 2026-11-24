@@ -28,7 +28,8 @@ export interface Configuracion {
 // que las usan.
 export default (): Configuracion => ({
   puerto: Number(process.env.PORT ?? 3000),
-  corsOrigenes: (process.env.CORS_ORIGENES ?? 'http://localhost:5173')
+  // 5173 es el dev del panel; 4173 es el preview de la PWA instalable.
+  corsOrigenes: (process.env.CORS_ORIGENES ?? 'http://localhost:5173,http://localhost:4173')
     .split(',')
     .map((origen) => origen.trim())
     .filter(Boolean),

@@ -15,14 +15,15 @@ afterEach(async () => {
   await app?.close();
 });
 
+const origenes = ['http://localhost:5173', 'http://localhost:4173'];
+
 it('expone por HTTP los metadatos de servicios a la PWA en otro origen', async () => {
   const modulo = await Test.createTestingModule({
     providers: [
       {
         provide: ConfigService,
         useValue: {
-          get: (clave: string) =>
-            clave === 'corsOrigenes' ? ['http://localhost:5173'] : 0,
+          get: (clave: string) => (clave === 'corsOrigenes' ? origenes : 0),
         },
       },
     ],
@@ -30,15 +31,17 @@ it('expone por HTTP los metadatos de servicios a la PWA en otro origen', async (
   app = modulo.createNestApplication();
   vi.mocked(NestFactory).create.mockResolvedValue(app);
   await import('./main.js');
-  const respuesta = await request(app.getHttpServer())
-    .delete('/servicio-simulado')
-    .set('Origin', 'http://localhost:5173');
-  expect(respuesta.headers['access-control-allow-origin']).toBe(
-    'http://localhost:5173',
-  );
-  const expuestos = String(respuesta.headers['access-control-expose-headers'])
-    .toLowerCase()
-    .split(',');
-  expect(expuestos).toContain('x-servicios-activos');
-  expect(expuestos).toContain('x-visible');
+
+  // Tanto el dev (5173) como el preview/installable (4173) pueden llamar a la API.
+  for (const origen of origenes) {
+    const respuesta = await request(app.getHttpServer())
+      .delete('/servicio-simulado')
+      .set('Origin', origen);
+    expect(respuesta.headers['access-control-allow-origin']).toBe(origen);
+    const expuestos = String(respuesta.headers['access-control-expose-headers'])
+      .toLowerCase()
+      .split(',');
+    expect(expuestos).toContain('x-servicios-activos');
+    expect(expuestos).toContain('x-visible');
+  }
 });
