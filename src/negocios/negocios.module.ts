@@ -21,11 +21,13 @@ import { ResumenNegocioService } from './resumen-negocio.service.js';
 // Perfil del negocio (MVP-06), servicios, horario, bloqueos y disponibilidad.
 @Module({
   controllers: [
+    // Antes de NegociosController: sus rutas fijas (GET /negocios/destacados)
+    // no deben caer en GET /negocios/:id (BE#118).
+    NegociosPublicosController,
     EstadisticasNegocioController,
     NegociosController,
     CategoriasController,
     CategoriasServicioController,
-    NegociosPublicosController,
   ],
   providers: [
     MapaEstaticoService,

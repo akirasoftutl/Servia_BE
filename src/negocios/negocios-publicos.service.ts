@@ -1,12 +1,23 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   FieldPath,
+  Timestamp,
+  type DocumentData,
   type Query,
   type QueryDocumentSnapshot,
 } from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import type { ListarNegociosDto } from './dto/listar-negocios.dto.js';
-import type { RespuestaNegociosDto } from './dto/respuesta-negocios.dto.js';
+import type {
+  NegocioPublicoDto,
+  RespuestaNegociosDestacadosDto,
+  RespuestaNegociosDto,
+} from './dto/respuesta-negocios.dto.js';
+import {
+  LOTE_LECTURA_NEGOCIOS,
+  MAX_DESTACADOS,
+  VENTANA_DESTACADOS_DIAS,
+} from './destacados.constantes.js';
 
 import { normalizarFotos } from './fotos.util.js';
 import { normalizarPalabrasClave } from './negocios.service.js';
@@ -20,6 +31,18 @@ function tieneTodas(palabrasClave: unknown, palabras: string[]): boolean {
     Array.isArray(palabrasClave) &&
     palabras.every((palabra) => palabrasClave.includes(palabra))
   );
+}
+
+function aNegocioPublico(id: string, datos: DocumentData): NegocioPublicoDto {
+  return {
+    id,
+    nombre: datos.nombre,
+    categoriaId: datos.categoriaId ?? null,
+    fotos: normalizarFotos(datos.fotos),
+    // RN-13, RN-14, RN-25: sin horario o con reservas pausadas no se reserva.
+    aceptaReservas:
+      datos.tieneHorario === true && datos.aceptaReservas === true,
+  };
 }
 
 @Injectable()
@@ -78,19 +101,75 @@ export class NegociosPublicosService {
         : await this.leerPagina(consulta, filtro.limite);
     const pagina = documentos.slice(0, filtro.limite);
     return {
-      items: pagina.map((doc) => {
-        const datos = doc.data();
-        return {
-          id: doc.id,
-          nombre: datos.nombre,
-          categoriaId: datos.categoriaId ?? null,
-          fotos: normalizarFotos(datos.fotos),
-          // RN-13, RN-14, RN-25: sin horario o con reservas pausadas no se reserva.
-          aceptaReservas:
-            datos.tieneHorario === true && datos.aceptaReservas === true,
-        };
-      }),
+      items: pagina.map((doc) => aNegocioPublico(doc.id, doc.data())),
       siguiente,
+    };
+  }
+
+  /**
+   * HU-C26: negocios visibles con más reservas Completadas en los últimos
+   * VENTANA_DESTACADOS_DIAS (por `completadaEn`), hasta MAX_DESTACADOS.
+   * Propuesta vigente de T18, pendiente de decisión del PO. Se calcula en cada
+   * petición con una consulta por `estado` y `completadaEn` que solo trae
+   * `negocioId` (índice en firestore.indexes.json); no hay caché (BE#118).
+   */
+  async destacados(
+    ahora: Date = new Date(),
+  ): Promise<RespuestaNegociosDestacadosDto> {
+    const desde = Timestamp.fromMillis(
+      ahora.getTime() - VENTANA_DESTACADOS_DIAS * 24 * 60 * 60 * 1000,
+    );
+    const db = this.firebase.firestore();
+    const reservas = await db
+      .collection('reservas')
+      .where('estado', '==', 'completada')
+      .where('completadaEn', '>=', desde)
+      .select('negocioId')
+      .get();
+    // El conteo sale solo de las reservas: borrar la cuenta del cliente
+    // (BE#116) no las toca ni se lee su perfil.
+    const conteo = new Map<string, number>();
+    for (const reserva of reservas.docs) {
+      const id: unknown = reserva.data().negocioId;
+      if (typeof id !== 'string' || id === '' || id.includes('/')) continue;
+      conteo.set(id, (conteo.get(id) ?? 0) + 1);
+    }
+    if (conteo.size === 0) return { items: [] };
+
+    const refs = [...conteo.keys()].map((id) =>
+      db.collection('negocios').doc(id),
+    );
+    const lotes: (typeof refs)[] = [];
+    for (let i = 0; i < refs.length; i += LOTE_LECTURA_NEGOCIOS) {
+      lotes.push(refs.slice(i, i + LOTE_LECTURA_NEGOCIOS));
+    }
+    const documentos = (
+      await Promise.all(lotes.map((lote) => db.getAll(...lote)))
+    ).flat();
+    // RN-10, RN-11 y T10: solo negocios que existen y tienen visible == true.
+    const candidatos = documentos.flatMap((doc) => {
+      const datos = doc.exists ? doc.data() : undefined;
+      return datos?.visible === true && typeof datos.nombre === 'string'
+        ? [{ doc, datos, total: conteo.get(doc.id) ?? 0 }]
+        : [];
+    });
+    // Más Completadas primero; empate: nombre alfabético y luego id.
+    candidatos.sort(
+      (a, b) =>
+        b.total - a.total ||
+        (a.datos.nombre as string).localeCompare(
+          b.datos.nombre as string,
+          'es',
+          {
+            sensitivity: 'base',
+          },
+        ) ||
+        (a.doc.id < b.doc.id ? -1 : a.doc.id > b.doc.id ? 1 : 0),
+    );
+    return {
+      items: candidatos
+        .slice(0, MAX_DESTACADOS)
+        .map(({ doc, datos }) => aNegocioPublico(doc.id, datos)),
     };
   }
 
