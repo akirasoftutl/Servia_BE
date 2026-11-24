@@ -150,6 +150,73 @@ describe('NegociosPublicosService', () => {
       [FieldPath.documentId()],
     ]);
   });
+  it('HU-C21 orden=nombre explícito consulta igual que sin orden', async () => {
+    const { servicio, consulta } = preparar();
+    await servicio.listar({ limite: 20, orden: 'nombre' });
+    expect(consulta.orderBy.mock.calls).toEqual([
+      ['nombre'],
+      [FieldPath.documentId()],
+    ]);
+  });
+  it('HU-C21 orden=recientes ordena por creadoEn y por id, ambos descendentes', async () => {
+    const { servicio, consulta } = preparar();
+    await servicio.listar({ limite: 20, orden: 'recientes' });
+    expect(consulta.orderBy.mock.calls).toEqual([
+      ['creadoEn', 'desc'],
+      [FieldPath.documentId(), 'desc'],
+    ]);
+    expect(consulta.where).toHaveBeenCalledWith('visible', '==', true);
+  });
+  it('HU-C21 orden=recientes conserva categoría y búsqueda', async () => {
+    const { servicio, consulta } = preparar([documento('a')]);
+    consulta.doc.mockReturnValue({
+      get: vi
+        .fn()
+        .mockResolvedValue({ exists: true, data: () => ({ activo: true }) }),
+    });
+    await servicio.listar({
+      limite: 20,
+      orden: 'recientes',
+      categoriaId: 'cabello',
+      q: 'corte',
+    });
+    expect(consulta.where).toHaveBeenCalledWith('categoriaId', '==', 'cabello');
+    expect(consulta.where).toHaveBeenCalledWith(
+      'palabrasClave',
+      'array-contains',
+      'corte',
+    );
+    expect(consulta.orderBy.mock.calls[0]).toEqual(['creadoEn', 'desc']);
+  });
+  it('HU-C21 orden=recientes continúa después del cursor que tiene creadoEn', async () => {
+    const cursor = documento('anterior', { creadoEn: new Date() });
+    const { servicio, consulta } = preparar([], cursor);
+    await servicio.listar({
+      limite: 20,
+      orden: 'recientes',
+      cursor: 'anterior',
+    });
+    expect(consulta.startAfter).toHaveBeenCalledExactlyOnceWith(cursor);
+  });
+  it('HU-C21 orden=recientes rechaza un cursor sin creadoEn con el mismo 400', async () => {
+    const { servicio, consulta } = preparar([], documento('sin-fecha'));
+    const promesa = servicio.listar({
+      limite: 20,
+      orden: 'recientes',
+      cursor: 'sin-fecha',
+    });
+    await expect(promesa).rejects.toThrow(BadRequestException);
+    await expect(promesa).rejects.toMatchObject({
+      message: 'El cursor no corresponde a un negocio visible existente.',
+    });
+    expect(consulta.get).not.toHaveBeenCalled();
+  });
+  it('HU-C21 orden=nombre acepta un cursor sin creadoEn', async () => {
+    const cursor = documento('sin-fecha');
+    const { servicio, consulta } = preparar([], cursor);
+    await servicio.listar({ limite: 20, orden: 'nombre', cursor: 'sin-fecha' });
+    expect(consulta.startAfter).toHaveBeenCalledExactlyOnceWith(cursor);
+  });
 });
 
 // Doble con consultas inmutables: aplica filtros, orden, cursor y límite.
