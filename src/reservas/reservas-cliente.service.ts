@@ -144,8 +144,10 @@ export class ReservasClienteService {
   /**
    * HU-C71 a HU-C73: relee y mueve una reserva propia en la misma transacción.
    * El cliente y el negocio salen de la reserva leída, nunca del cuerpo.
-   * La regla de cuándo se puede mover está en `evaluarReprogramacionCliente`,
-   * la misma que usa el detalle (HU-C74).
+   * La regla de cuándo se puede mover (T18: Pendiente no vencida antes de la
+   * cita o Confirmada hasta 24 h antes) está en `evaluarReprogramacionCliente`,
+   * la misma que usa el detalle (HU-C74). La reserva vuelve a Pendiente, con
+   * `venceEn` recalculado, y su horario anterior queda libre (D2, RN-41).
    */
   async reprogramar(
     usuario: UsuarioAutenticado | undefined,
@@ -188,6 +190,18 @@ export class ReservasClienteService {
         const servicioGuardado = servicioDe(datos.servicio);
         const servicioId = dto.servicioId ?? servicioGuardado.id;
 
+        // «Sin cambios» se decide antes de leer disponibilidad: no hace falta
+        // consultar nada para rechazar una petición que no mueve la reserva.
+        const inicioGuardado = fechaAUtc(datos.inicio);
+        if (
+          inicioGuardado?.getTime() === inicio.getTime() &&
+          servicioId === servicioGuardado.id
+        ) {
+          throw new BadRequestException(
+            'No hay cambios: elige otra fecha, otra hora u otro servicio.',
+          );
+        }
+
         // Misma comprobación que al crear, excluyendo la reserva que se mueve:
         // si solo la cambiamos 30 minutos, su propio intervalo no debe chocar.
         const { servicioRef, servicio, fin } =
@@ -200,16 +214,6 @@ export class ReservasClienteService {
             ahora,
             id,
           );
-
-        const inicioGuardado = fechaAUtc(datos.inicio);
-        if (
-          inicioGuardado?.getTime() === inicio.getTime() &&
-          servicioId === servicioGuardado.id
-        ) {
-          throw new BadRequestException(
-            'No hay cambios: elige otra fecha, otra hora u otro servicio.',
-          );
-        }
 
         // D5/RN-57: la solicitud vuelve a esperar respuesta del negocio.
         const venceEn = new Date(
