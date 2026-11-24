@@ -58,6 +58,17 @@ import {
 } from '../comun/imagenes/fotos-imagen.util.js';
 import { MAX_FOTOS_GALERIA, normalizarFotos } from './fotos.util.js';
 import {
+  armarCategoriaServicio,
+  CATEGORIAS_SERVICIO_INICIALES,
+  MENSAJE_CATEGORIA_NEGOCIO_NO_EXISTE,
+  MENSAJE_CATEGORIA_SERVICIO_AJENA,
+  MENSAJE_CATEGORIA_SERVICIO_INVALIDA,
+  MENSAJE_CATEGORIAS_EXCLUYENTES,
+  normalizarCategoriaPersonalizada,
+  normalizarCategoriaServicioId,
+} from './categorias-servicio.util.js';
+import type { CategoriaServicioDto } from './dto/categoria-servicio.dto.js';
+import {
   normalizarImagenesServicio,
   rutasDeImagenesServicio,
 } from './imagenes-servicio.util.js';
@@ -436,9 +447,36 @@ export class NegociosService {
       payloadParaGuardar.direccionTexto = FieldValue.delete();
     }
 
+    // HU-N28 (T18): las categorías de servicio dependen de la categoría del
+    // negocio. Si esta cambia, sus servicios quedan sin categoría del catálogo
+    // (conservan la personalizada) en la misma operación. Propuesta de la issue
+    // Servia_BE#120, confirmada por el PO; alternativa descartada: bloquear.
+    const categoriaAnterior = datosActuales.categoriaId;
+    const cambioDeCategoria =
+      snapshot.exists &&
+      typeof categoriaAnterior === 'string' &&
+      categoriaAnterior !== '' &&
+      categoriaEnviada !== undefined &&
+      categoriaEnviada !== categoriaAnterior;
+
     if (!snapshot.exists) {
       payloadParaGuardar.creadoEn = FieldValue.serverTimestamp();
       await docRef.set(payloadParaGuardar);
+    } else if (cambioDeCategoria) {
+      const todos = await docRef.collection('servicios').get();
+      const lote = db.batch();
+      lote.update(docRef, payloadParaGuardar);
+      for (const servicioDoc of todos.docs) {
+        if (
+          normalizarCategoriaServicioId(servicioDoc.data().categoriaServicioId)
+        ) {
+          lote.update(servicioDoc.ref, {
+            categoriaServicioId: null,
+            actualizadoEn: FieldValue.serverTimestamp(),
+          });
+        }
+      }
+      await lote.commit();
     } else {
       await docRef.update(payloadParaGuardar);
     }
@@ -623,6 +661,9 @@ export class NegociosService {
     }
 
     const data = snapshot.data() ?? {};
+    const nombresCategorias = await this.nombresCategoriasServicio([
+      data.categoriaServicioId,
+    ]);
     return {
       id: snapshot.id,
       nombre: data.nombre ?? '',
@@ -631,6 +672,7 @@ export class NegociosService {
       duracionMin: Number(data.duracionMin ?? 0),
       activo: Boolean(data.activo ?? true),
       imagenes: normalizarImagenesServicio(data.imagenes),
+      ...this.categoriaDeServicio(data, nombresCategorias),
       tuvoReservas: Boolean(data.tuvoReservas ?? false),
       creadoEn: this.formatearFechaIso(data.creadoEn),
       actualizadoEn: this.formatearFechaIso(data.actualizadoEn),
@@ -654,6 +696,9 @@ export class NegociosService {
     const negocioRef = db.collection('negocios').doc(uid);
     const servicioRef = negocioRef.collection('servicios').doc(servicioId);
     const ahora = new Date();
+    if (typeof dto.categoriaServicioId === 'string') {
+      await this.asegurarCatalogoServicio();
+    }
 
     return db.runTransaction(async (transaction) => {
       const negocioSnap = await transaction.get(negocioRef);
@@ -682,6 +727,14 @@ export class NegociosService {
       const nuevoPrecio = Number(dto.precio);
       const nuevaDuracion = Number(dto.duracionMin);
       const estaActivo = Boolean(servicioData.activo ?? true);
+
+      // Categoría (HU-N28, HU-N34): se valida y se lee antes de escribir.
+      const categoria = await this.resolverCategoriaServicio(
+        transaction,
+        negocioData,
+        dto,
+        servicioData,
+      );
 
       // Si el servicio está activo y su nombre cambió, recalculamos palabrasClave del negocio
       if (estaActivo) {
@@ -715,6 +768,9 @@ export class NegociosService {
         descripcion: nuevaDescripcion,
         precio: nuevoPrecio,
         duracionMin: nuevaDuracion,
+        // Solo los campos enviados: ausente = no cambia. `update` (nunca `set`)
+        // conserva `imagenes` y el resto del documento.
+        ...categoria.cambios,
         actualizadoEn: FieldValue.serverTimestamp(),
       });
 
@@ -726,6 +782,8 @@ export class NegociosService {
         duracionMin: nuevaDuracion,
         activo: estaActivo,
         imagenes: normalizarImagenesServicio(servicioData.imagenes),
+        categoriaServicio: categoria.categoriaServicio,
+        categoriaPersonalizada: categoria.categoriaPersonalizada,
         tuvoReservas: Boolean(servicioData.tuvoReservas ?? false),
         creadoEn: this.formatearFechaIso(servicioData.creadoEn),
         actualizadoEn: ahora.toISOString(),
@@ -772,6 +830,10 @@ export class NegociosService {
 
       const servicioData = servicioSnap.data() ?? {};
       const nuevoActivo = Boolean(dto.activo);
+      const nombresCategorias =
+        await this.nombresCategoriasServicioEnTransaccion(transaction, [
+          servicioData.categoriaServicioId,
+        ]);
 
       // Obtenemos todos los servicios del negocio para calcular el nuevo conjunto de activos
       const todosServiciosSnap = await transaction.get(
@@ -826,6 +888,7 @@ export class NegociosService {
         duracionMin: Number(servicioData.duracionMin ?? 0),
         activo: nuevoActivo,
         imagenes: normalizarImagenesServicio(servicioData.imagenes),
+        ...this.categoriaDeServicio(servicioData, nombresCategorias),
         tuvoReservas: Boolean(servicioData.tuvoReservas ?? false),
         serviciosActivos: metadatos.serviciosActivos,
         visible: metadatos.visible,
@@ -963,6 +1026,9 @@ export class NegociosService {
     const negocioRef = db.collection('negocios').doc(uid);
     const serviciosColRef = negocioRef.collection('servicios');
     const nuevoServicioRef = serviciosColRef.doc();
+    if (typeof dto.categoriaServicioId === 'string') {
+      await this.asegurarCatalogoServicio();
+    }
 
     const nombreLimpio = dto.nombre.trim();
     const descripcionLimpia = dto.descripcion.trim();
@@ -1001,6 +1067,15 @@ export class NegociosService {
         });
       }
 
+      // 1.2 Categoría del servicio (HU-N28, HU-N34): se valida contra la
+      // categoría del negocio antes de escribir nada.
+      const categoria = await this.resolverCategoriaServicio(
+        transaction,
+        datosNegocio,
+        dto,
+        {},
+      );
+
       // 2. Obtener servicios activos actuales dentro de la transacción
       const serviciosActivosQuery = serviciosColRef.where('activo', '==', true);
       const serviciosActivosSnap = await transaction.get(serviciosActivosQuery);
@@ -1029,6 +1104,8 @@ export class NegociosService {
         duracionMin,
         activo: true,
         tuvoReservas: false,
+        categoriaServicioId: categoria.categoriaServicio?.id ?? null,
+        categoriaPersonalizada: categoria.categoriaPersonalizada,
         creadoEn: FieldValue.serverTimestamp(),
         actualizadoEn: FieldValue.serverTimestamp(),
       };
@@ -1054,6 +1131,8 @@ export class NegociosService {
         duracionMin,
         activo: true,
         tuvoReservas: false,
+        categoriaServicio: categoria.categoriaServicio,
+        categoriaPersonalizada: categoria.categoriaPersonalizada,
         creadoEn: ahora.toISOString(),
         actualizadoEn: ahora.toISOString(),
       };
@@ -1091,6 +1170,9 @@ export class NegociosService {
       return [];
     }
 
+    const nombresCategorias = await this.nombresCategoriasServicio(
+      snapshot.docs.map((doc) => doc.data().categoriaServicioId),
+    );
     const servicios: RespuestaServicioDto[] = snapshot.docs.map((doc) => {
       const data = doc.data();
       return {
@@ -1101,6 +1183,7 @@ export class NegociosService {
         duracionMin: Number(data.duracionMin ?? 0),
         activo: Boolean(data.activo ?? true),
         imagenes: normalizarImagenesServicio(data.imagenes),
+        ...this.categoriaDeServicio(data, nombresCategorias),
       };
     });
 
@@ -1543,6 +1626,9 @@ export class NegociosService {
       .where('activo', '==', true)
       .get();
 
+    const nombresCategorias = await this.nombresCategoriasServicio(
+      snapshot.docs.map((doc) => doc.data().categoriaServicioId),
+    );
     const servicios: RespuestaServicioPublicoDto[] = snapshot.docs.map(
       (doc) => {
         const data = doc.data();
@@ -1552,6 +1638,7 @@ export class NegociosService {
           precio: Number(data.precio ?? 0),
           duracionMin: Number(data.duracionMin ?? 0),
           imagenes: normalizarImagenesServicio(data.imagenes),
+          ...this.categoriaDeServicio(data, nombresCategorias),
         };
       },
     );
@@ -1605,6 +1692,9 @@ export class NegociosService {
       );
     }
 
+    const nombresCategorias = await this.nombresCategoriasServicio([
+      data.categoriaServicioId,
+    ]);
     return {
       id: servicioDoc.id,
       nombre: (data.nombre as string | undefined) ?? '',
@@ -1612,6 +1702,7 @@ export class NegociosService {
       precio: Number(data.precio ?? 0),
       duracionMin: Number(data.duracionMin ?? 0),
       imagenes: normalizarImagenesServicio(data.imagenes),
+      ...this.categoriaDeServicio(data, nombresCategorias),
     };
   }
 
@@ -1829,6 +1920,221 @@ export class NegociosService {
       activo: false,
       actualizadoEn: FieldValue.serverTimestamp(),
     });
+  }
+
+  /**
+   * Catálogo de categorías de servicio (GET /categorias-servicio). Solo las
+   * activas, ordenadas; con `categoriaId`, solo las de esa categoría del
+   * negocio (404 si esa categoría no existe). Sin índices compuestos: se
+   * consulta por `activo` y se ordena en memoria.
+   */
+  async listarCategoriasServicio(
+    categoriaId?: string,
+  ): Promise<CategoriaServicioDto[]> {
+    const db = this.firebase.firestore();
+
+    if (categoriaId !== undefined) {
+      const ref = db.collection('categorias').doc(categoriaId);
+      let existe = await ref.get();
+      if (!existe.exists) {
+        // `categorias` se siembra sola la primera vez (GET /categorias).
+        await this.listarCategorias();
+        existe = await ref.get();
+      }
+      if (!existe.exists || existe.data()?.activo !== true) {
+        throw new NotFoundException(MENSAJE_CATEGORIA_NEGOCIO_NO_EXISTE);
+      }
+    }
+
+    await this.asegurarCatalogoServicio();
+    const snapshot = await db
+      .collection('categoriasServicio')
+      .where('activo', '==', true)
+      .get();
+
+    const lista: CategoriaServicioDto[] = snapshot.docs
+      .map((doc) => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          nombre: (data.nombre as string | undefined) ?? '',
+          categoriaId: (data.categoriaId as string | undefined) ?? '',
+          orden: Number(data.orden ?? 0),
+        };
+      })
+      .filter(
+        (c) => categoriaId === undefined || c.categoriaId === categoriaId,
+      );
+    lista.sort((a, b) => a.orden - b.orden);
+    return lista;
+  }
+
+  /** Siembra `categoriasServicio` solo si la colección está vacía. */
+  private async asegurarCatalogoServicio(): Promise<void> {
+    const db = this.firebase.firestore();
+    const existente = await db.collection('categoriasServicio').limit(1).get();
+    if (existente.empty) {
+      await this.sembrarCategoriasServicio();
+    }
+  }
+
+  /**
+   * Carga el catálogo inicial de categorías de servicio (mismo mecanismo que
+   * `sembrarCategorias`; también lo corre `scripts/sembrar-categorias.ts`).
+   */
+  async sembrarCategoriasServicio(): Promise<void> {
+    const db = this.firebase.firestore();
+    const batch = db.batch();
+
+    for (const cat of CATEGORIAS_SERVICIO_INICIALES) {
+      batch.set(
+        db.collection('categoriasServicio').doc(cat.id),
+        {
+          categoriaId: cat.categoriaId,
+          nombre: cat.nombre,
+          orden: cat.orden,
+          activo: cat.activo,
+          creadoEn: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
+
+    await batch.commit();
+    this.logger.log(
+      'Catálogo de categorías de servicio sembrado en Firestore.',
+    );
+  }
+
+  /** Nombres del catálogo por id (lectura; el nombre no se copia al servicio). */
+  private async nombresCategoriasServicio(
+    ids: unknown[],
+  ): Promise<Map<string, string>> {
+    const unicos = [
+      ...new Set(
+        ids.filter((id): id is string => typeof id === 'string' && id !== ''),
+      ),
+    ];
+    const nombres = new Map<string, string>();
+    if (unicos.length === 0) return nombres;
+    const db = this.firebase.firestore();
+    const docs = await db.getAll(
+      ...unicos.map((id) => db.collection('categoriasServicio').doc(id)),
+    );
+    for (const doc of docs) {
+      const nombre = doc.data()?.nombre;
+      if (doc.exists && typeof nombre === 'string') nombres.set(doc.id, nombre);
+    }
+    return nombres;
+  }
+
+  private async nombresCategoriasServicioEnTransaccion(
+    transaction: FirebaseFirestore.Transaction,
+    ids: unknown[],
+  ): Promise<Map<string, string>> {
+    const nombres = new Map<string, string>();
+    const db = this.firebase.firestore();
+    for (const id of new Set(ids)) {
+      if (typeof id !== 'string' || id === '') continue;
+      const doc = await transaction.get(
+        db.collection('categoriasServicio').doc(id),
+      );
+      const nombre = doc.data()?.nombre;
+      if (doc.exists && typeof nombre === 'string') nombres.set(id, nombre);
+    }
+    return nombres;
+  }
+
+  /** `categoriaServicio` y `categoriaPersonalizada` de un servicio; null si no los tiene. */
+  private categoriaDeServicio(
+    data: Record<string, any>,
+    nombres: ReadonlyMap<string, string>,
+  ): {
+    categoriaServicio: { id: string; nombre: string } | null;
+    categoriaPersonalizada: string | null;
+  } {
+    return {
+      categoriaServicio: armarCategoriaServicio(
+        normalizarCategoriaServicioId(data.categoriaServicioId),
+        nombres,
+      ),
+      categoriaPersonalizada: normalizarCategoriaPersonalizada(
+        data.categoriaPersonalizada,
+      ),
+    };
+  }
+
+  /**
+   * Valida y resuelve la categoría de un servicio al crearlo o editarlo
+   * (HU-N28, HU-N31 a HU-N34). Ausente = no cambia; `null` = quita. Las dos son
+   * excluyentes: si el resultado final las dejara con valor, 400. El id debe
+   * existir, estar activo y ser de la categoría del negocio (la de D7).
+   * Debe llamarse antes de cualquier escritura de la transacción.
+   */
+  private async resolverCategoriaServicio(
+    transaction: FirebaseFirestore.Transaction,
+    negocioData: Record<string, any>,
+    dto: {
+      categoriaServicioId?: string | null;
+      categoriaPersonalizada?: string | null;
+    },
+    servicioActual: Record<string, any>,
+  ): Promise<{
+    categoriaServicio: { id: string; nombre: string } | null;
+    categoriaPersonalizada: string | null;
+    cambios: Record<string, string | null>;
+  }> {
+    const id =
+      dto.categoriaServicioId !== undefined
+        ? dto.categoriaServicioId
+        : normalizarCategoriaServicioId(servicioActual.categoriaServicioId);
+    const personalizada =
+      dto.categoriaPersonalizada !== undefined
+        ? (dto.categoriaPersonalizada?.trim() ?? null)
+        : normalizarCategoriaPersonalizada(
+            servicioActual.categoriaPersonalizada,
+          );
+
+    if (id !== null && personalizada !== null) {
+      throw new BadRequestException(MENSAJE_CATEGORIAS_EXCLUYENTES);
+    }
+
+    const cambios: Record<string, string | null> = {};
+    if (dto.categoriaServicioId !== undefined) {
+      cambios.categoriaServicioId = dto.categoriaServicioId;
+    }
+    if (dto.categoriaPersonalizada !== undefined) {
+      cambios.categoriaPersonalizada = personalizada;
+    }
+
+    let categoriaServicio: { id: string; nombre: string } | null = null;
+    if (id !== null) {
+      const doc = await transaction.get(
+        this.firebase.firestore().collection('categoriasServicio').doc(id),
+      );
+      const data = doc.data();
+      if (typeof dto.categoriaServicioId === 'string') {
+        // Cambio de categoría: debe ser válida y de la categoría del negocio.
+        if (!doc.exists || data?.activo !== true) {
+          throw new BadRequestException(MENSAJE_CATEGORIA_SERVICIO_INVALIDA);
+        }
+        if (
+          !negocioData.categoriaId ||
+          data.categoriaId !== negocioData.categoriaId
+        ) {
+          throw new BadRequestException(MENSAJE_CATEGORIA_SERVICIO_AJENA);
+        }
+      }
+      if (doc.exists && typeof data?.nombre === 'string') {
+        categoriaServicio = { id, nombre: data.nombre };
+      }
+    }
+
+    return {
+      categoriaServicio,
+      categoriaPersonalizada: personalizada,
+      cambios,
+    };
   }
 
   /**

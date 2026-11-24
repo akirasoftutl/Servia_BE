@@ -1984,11 +1984,16 @@ describe('NegociosService', () => {
         activo: true,
         // Aditivo (HU-N27): un servicio sin el campo se lee como [].
         imagenes: [],
+        // Aditivo (HU-N28, HU-N34): un servicio sin los campos se lee como null.
+        categoriaServicio: null,
+        categoriaPersonalizada: null,
       });
 
       // No se devuelven campos extra (tuvoReservas, creadoEn, actualizadoEn)
       expect(Object.keys(resultado[1]).sort()).toEqual([
         'activo',
+        'categoriaPersonalizada',
+        'categoriaServicio',
         'descripcion',
         'duracionMin',
         'id',

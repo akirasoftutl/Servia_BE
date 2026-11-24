@@ -6,7 +6,10 @@ import {
 import { Module } from '@nestjs/common';
 import { EstadisticasNegocioController } from './estadisticas-negocio.controller.js';
 import { EstadisticasNegocioService } from './estadisticas-negocio.service.js';
-import { CategoriasController } from './categorias.controller.js';
+import {
+  CategoriasController,
+  CategoriasServicioController,
+} from './categorias.controller.js';
 import { DisponibilidadService } from './disponibilidad.service.js';
 import { ImagenesServicioService } from './imagenes-servicio.service.js';
 import { NegociosController } from './negocios.controller.js';
@@ -21,6 +24,7 @@ import { ResumenNegocioService } from './resumen-negocio.service.js';
     EstadisticasNegocioController,
     NegociosController,
     CategoriasController,
+    CategoriasServicioController,
     NegociosPublicosController,
   ],
   providers: [
