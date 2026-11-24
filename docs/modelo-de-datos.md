@@ -642,6 +642,7 @@ Es la colección central del flujo de reservas.
 | `creadaEn` | timestamp | Sí | Fecha de creación. |
 | `actualizadaEn` | timestamp | Sí | Última actualización. |
 | `reprogramadaEn` | timestamp | No | Última reprogramación hecha por el cliente (HU-C71 a HU-C73). No se escribe al crear ni al cancelar. |
+| `recordatorioEnviadoEn` | timestamp | No | Momento en que la tarea programada marcó la reserva para mandar el recordatorio de la cita (HU-C79, HU-N72, BE#112). Se escribe una sola vez, en la misma transacción que decide mandarlo y antes de crear los avisos. Reprogramar la reserva (BE#117) lo borra, así que al confirmarse de nuevo se recuerda para la nueva hora. No se escribe al crear, aceptar ni cancelar. |
 | `canceladaPor` | string | No | `cliente` o `negocio`, cuando aplique. |
 | `canceladaEn` | timestamp | No | Fecha de cancelación. |
 
@@ -752,10 +753,26 @@ Representa una notificación asociada a un usuario.
 | `NUEVA_SOLICITUD` | Negocio | Llegó una solicitud nueva (MVP-29) |
 | `RESERVA_CANCELADA_CLIENTE` | Negocio | El cliente retiró o canceló una reserva (MVP-21, MVP-29) |
 | `RESERVA_REPROGRAMADA` | Negocio | El cliente cambió la fecha, la hora o el servicio de una reserva (HU-N69, T18) |
+| `RECORDATORIO_CITA` | Cliente | Su cita Confirmada empieza en 2 horas o menos (HU-C79, BE#112) |
+| `RECORDATORIO_CITA_NEGOCIO` | Negocio | Una cita Confirmada del negocio empieza en 2 horas o menos (HU-N72, BE#112) |
 
 Para un negocio, `uid` es el `uid` del dueño, que también es el ID del negocio.
 
 Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. Con la reprogramación se agrega `RESERVA_REPROGRAMADA`: el cuerpo lleva folio, nombre del cliente, servicio, fecha y hora anteriores y nuevas en la zona del negocio y advierte que la solicitud espera su respuesta. Todos llevan `reservaId` para que el push abra el detalle en el panel. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea, cancela o mueve igual y el aviso sigue disponible en `GET /notificaciones`. El push de `RESERVA_REPROGRAMADA` respeta la preferencia `nuevaSolicitud` del negocio (T15); la bandeja se crea siempre (D9). Cada negocio solo recibe los avisos de sus propias reservas (RN-46). Si el cliente elimina su cuenta (HU-C14), los avisos que recibió el negocio conservan el texto pero con «Cliente eliminado» en lugar del nombre, y los avisos del propio cliente se borran.
+
+### Recordatorio de la cita (HU-C79, HU-N72, T17, BE#112)
+
+`RecordatoriosCitaService` (`src/reservas/`) corre cada minuto dentro de la API (`@Cron`, como el vencimiento de MVP-25) y se apaga con `RECORDATORIOS_AUTOMATICOS=false`. La anticipación es la constante `ANTICIPACION_RECORDATORIO_MIN = 120` (2 horas antes de `inicio`), en `src/reservas/recordatorios-cita.constantes.ts`; es el valor que propuso la issue y el PO confirmó («lo recomendado»), a falta de la revisión de Codex.
+
+- **Qué recuerda:** reservas `confirmada` con `inicio > ahora` e `inicio <= ahora + 2 h` y sin `recordatorioEnviadoEn`. Pendiente, Rechazada, Rechazada por vencimiento, Cancelada y Completada nunca se recuerdan (RN-48), y una cita que ya empezó tampoco.
+- **Una sola vez:** cada reserva se relee en una transacción; si sigue `confirmada`, dentro de la ventana y sin marca, se escribe `recordatorioEnviadoEn` y solo entonces se crean los avisos. Dos ejecuciones simultáneas, un reintento o una cancelación entre la consulta y la escritura no duplican ni recuerdan de más. La marca va antes del aviso: si el aviso falla después, no se reintenta.
+- **Confirmada con poca anticipación:** si la reserva se confirma con menos de 2 horas de anticipación, el recordatorio sale en el minuto siguiente (mientras la cita no haya empezado). Si el servidor estuvo apagado, el recordatorio sale al volver bajo la misma condición.
+- **Reprogramar:** al volver a Pendiente la reserva pierde `recordatorioEnviadoEn` (lo borra la reprogramación, BE#117) y no se recuerda mientras esté Pendiente; si el negocio la confirma, se recuerda de nuevo para la nueva hora.
+- **Avisos:** `RECORDATORIO_CITA` para el cliente (`uid` = `clienteUid`) y `RECORDATORIO_CITA_NEGOCIO` para el negocio (`uid` = `negocioId`), ambos con `reservaId`, con fecha y hora en la zona del negocio. El del negocio empieza con el nombre del cliente, así que si el cliente elimina su cuenta se anonimiza como los demás avisos del negocio. La bandeja siempre se crea (D9).
+- **Push:** el del cliente siempre se manda (las cuentas de cliente no tienen preferencias). El del negocio respeta la preferencia `recordatorioCita` de `usuarios/{uid}/preferencias/notificaciones` (booleano, `true` por omisión; `GET` y `PUT /notificaciones/preferencias`). En el `PUT` es opcional: si no viene, se conserva lo guardado.
+- **Cuentas eliminadas (BE#116):** si `usuarios/{clienteUid}` no existe o tiene `eliminandoEn`, la reserva se marca pero no se manda ningún aviso (ni al cliente ni al negocio) y la tarea sigue con las demás.
+- **Fallos:** el aviso del cliente y el del negocio van por separado y un fallo de FCM o de un aviso se registra en el log sin detener las demás reservas ni deshacer la marca.
+- **Consulta (14.5.1) e índice:** `estado == "confirmada"`, `inicio > <ahora>`, `inicio <= <ahora + 2 h>`, `orderBy inicio ASC`, en lotes de 100 con cursor. Usa el índice `reservas: estado ASC, inicio ASC`. Firestore no filtra «campo ausente», así que las ya marcadas dentro de la ventana se leen y se saltan en el código.
 
 La API crea las notificaciones y envía el push correspondiente mediante FCM.
 
@@ -885,6 +902,17 @@ estado == "pendiente"
 venceEn <= <ahora>
 ```
 
+### 14.5.1 Citas por recordar (tarea programada, BE#112)
+
+```text
+estado == "confirmada"
+inicio > <ahora>
+inicio <= <ahora + 2 horas>
+orderBy inicio ASC, límite 100 (startAfter del último)
+```
+
+Las que ya tienen `recordatorioEnviadoEn` se descartan en el código. Requiere el índice `estado ASC`, `inicio ASC`.
+
 ### 14.6 Avisos de un usuario
 
 ```text
@@ -924,6 +952,8 @@ Los índices compuestos requeridos por estas consultas se mantienen en:
 firestore.indexes.json
 ```
 
+El índice `estado ASC`, `inicio ASC` de `reservas` (recordatorio de la cita, BE#112) también hay que desplegarlo antes de activar la tarea en un proyecto real: sin él, la consulta falla en Firestore (se registra en el log y no se manda ningún recordatorio) aunque en el emulador pase.
+
 Los índices de `creadoEn DESC` (HU-C21) hay que desplegarlos con `firebase deploy --only firestore` antes de usar `orden=recientes` en un proyecto real: el emulador no valida índices y Firestore rechaza la consulta si faltan. El desempate por `__name__` usa el sentido del último campo, así que no se declara.
 
 Índices previstos:
@@ -935,6 +965,7 @@ Los índices de `creadoEn DESC` (HU-C21) hay que desplegarlos con `firebase depl
 | `reservas` | `negocioId ASC`, `estado ASC`, `inicio ASC` | Reservas del negocio por estado |
 | `reservas` | `estado ASC`, `venceEn ASC` | Pendientes vencidas |
 | `reservas` | `negocioId ASC`, `estado ASC`, `venceEn ASC` | Pendientes vigentes del negocio (resumen) |
+| `reservas` | `estado ASC`, `inicio ASC` | Citas Confirmadas por recordar (BE#112) |
 | `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
 | `tokens` (grupo de colecciones) | `token ASC` (`COLLECTION_GROUP`) | Buscar el token en todos los usuarios para que pertenezca a uno solo |
 | `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
