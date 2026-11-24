@@ -42,10 +42,23 @@ export class FirebaseAuthGuard implements CanActivate {
     const auth = this.firebase.auth();
     try {
       const decodificado = await auth.verifyIdToken(token);
+      const datosFirebase = decodificado['firebase'] as
+        Record<string, unknown> | undefined;
+      const nombre = decodificado['name'] as string | undefined;
+      const proveedor = datosFirebase?.['sign_in_provider'] as
+        string | undefined;
+      const correoVerificado = decodificado['email_verified'] as
+        boolean | undefined;
+
       peticion.usuario = {
         uid: decodificado.uid,
         correo: decodificado.email,
         tipo: decodificado['tipo'] as TipoCuenta | undefined,
+        // Solo se agregan las claves presentes para no cambiar el contrato de
+        // las rutas que ya usan usuario.tipo.
+        ...(nombre ? { nombre } : {}),
+        ...(proveedor ? { proveedor } : {}),
+        ...(correoVerificado === undefined ? {} : { correoVerificado }),
       };
       return true;
     } catch {

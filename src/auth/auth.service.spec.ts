@@ -32,7 +32,9 @@ describe('AuthService', () => {
     };
 
     it('registra exitosamente un negocio con custom claim negocio y perfilCompleto en false (MVP-02)', async () => {
-      const createUserMock = vi.fn().mockResolvedValue({ uid: 'negocio-uid-123' });
+      const createUserMock = vi
+        .fn()
+        .mockResolvedValue({ uid: 'negocio-uid-123' });
       const setCustomUserClaimsMock = vi.fn().mockResolvedValue(undefined);
       const deleteUserMock = vi.fn().mockResolvedValue(undefined);
 
@@ -105,13 +107,17 @@ describe('AuthService', () => {
     });
 
     it('ejecuta rollback eliminando el usuario de Firebase Auth si la persistencia en Firestore falla', async () => {
-      const createUserMock = vi.fn().mockResolvedValue({ uid: 'negocio-uid-rollback' });
+      const createUserMock = vi
+        .fn()
+        .mockResolvedValue({ uid: 'negocio-uid-rollback' });
       const setCustomUserClaimsMock = vi.fn().mockResolvedValue(undefined);
       const deleteUserMock = vi.fn().mockResolvedValue(undefined);
 
       const fakeBatch = {
         set: vi.fn(),
-        commit: vi.fn().mockRejectedValue(new Error('Firestore error inesperado')),
+        commit: vi
+          .fn()
+          .mockRejectedValue(new Error('Firestore error inesperado')),
       };
 
       const fakeFirestore = {
@@ -148,7 +154,9 @@ describe('AuthService', () => {
     };
 
     it('registra exitosamente un cliente con claim "cliente" y guarda en usuarios sin la contraseña (MVP-01)', async () => {
-      const createUserMock = vi.fn().mockResolvedValue({ uid: 'cliente-uid-123' });
+      const createUserMock = vi
+        .fn()
+        .mockResolvedValue({ uid: 'cliente-uid-123' });
       const setCustomUserClaimsMock = vi.fn().mockResolvedValue(undefined);
       const deleteUserMock = vi.fn().mockResolvedValue(undefined);
 
@@ -221,11 +229,15 @@ describe('AuthService', () => {
     });
 
     it('ejecuta rollback eliminando el usuario de Firebase Auth si la persistencia en Firestore falla', async () => {
-      const createUserMock = vi.fn().mockResolvedValue({ uid: 'cliente-uid-rollback' });
+      const createUserMock = vi
+        .fn()
+        .mockResolvedValue({ uid: 'cliente-uid-rollback' });
       const setCustomUserClaimsMock = vi.fn().mockResolvedValue(undefined);
       const deleteUserMock = vi.fn().mockResolvedValue(undefined);
 
-      const setMock = vi.fn().mockRejectedValue(new Error('Fallo de Firestore'));
+      const setMock = vi
+        .fn()
+        .mockRejectedValue(new Error('Fallo de Firestore'));
       const fakeFirestore = {
         collection: vi.fn().mockReturnValue({
           doc: vi.fn().mockReturnValue({
@@ -350,6 +362,107 @@ describe('AuthService', () => {
       await expect(servicio.obtenerYo(usuarioCliente)).rejects.toBeInstanceOf(
         UnauthorizedException,
       );
+    });
+  });
+
+  describe('asegurarPerfilGoogle', () => {
+    const usuarioGoogle: UsuarioAutenticado = {
+      uid: 'google-uid',
+      correo: 'ana@gmail.com',
+      nombre: 'Ana Pérez',
+      proveedor: 'google.com',
+      correoVerificado: true,
+    };
+
+    function crearServicioGoogle(
+      perfil: { existe: boolean; datos?: Record<string, unknown> } = {
+        existe: false,
+      },
+    ) {
+      const setMock = vi.fn().mockResolvedValue(undefined);
+      const getMock = vi.fn().mockResolvedValue({
+        exists: perfil.existe,
+        data: () => perfil.datos,
+      });
+      const setCustomUserClaimsMock = vi.fn().mockResolvedValue(undefined);
+      const servicio = new AuthService({
+        auth: () => ({ setCustomUserClaims: setCustomUserClaimsMock }),
+        firestore: () => ({
+          collection: vi.fn().mockReturnValue({
+            doc: vi.fn().mockReturnValue({ get: getMock, set: setMock }),
+          }),
+        }),
+      } as unknown as FirebaseService);
+      return { servicio, getMock, setMock, setCustomUserClaimsMock };
+    }
+
+    it('crea el perfil de cliente y el claim desde el token de Google', async () => {
+      const { servicio, setMock, setCustomUserClaimsMock } =
+        crearServicioGoogle();
+
+      const resultado = await servicio.asegurarPerfilGoogle(usuarioGoogle);
+
+      expect(setCustomUserClaimsMock).toHaveBeenCalledWith('google-uid', {
+        tipo: 'cliente',
+      });
+      expect(setMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tipo: 'cliente',
+          nombre: 'Ana Pérez',
+          correo: 'ana@gmail.com',
+          telefono: '',
+          activo: true,
+        }),
+      );
+      expect(resultado).toEqual({
+        uid: 'google-uid',
+        nombre: 'Ana Pérez',
+        correo: 'ana@gmail.com',
+        tipo: 'cliente',
+      });
+    });
+
+    it('no crea un perfil para un proveedor distinto de Google', async () => {
+      const { servicio, setMock } = crearServicioGoogle();
+
+      await expect(
+        servicio.asegurarPerfilGoogle({
+          ...usuarioGoogle,
+          proveedor: 'password',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(setMock).not.toHaveBeenCalled();
+    });
+
+    it('rechaza una cuenta de negocio que ya tenga perfil', async () => {
+      const { servicio, setMock } = crearServicioGoogle({
+        existe: true,
+        datos: { tipo: 'negocio', activo: true },
+      });
+
+      await expect(
+        servicio.asegurarPerfilGoogle(usuarioGoogle),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(setMock).not.toHaveBeenCalled();
+    });
+
+    it('devuelve el perfil ya existente sin sobrescribirlo', async () => {
+      const { servicio, setMock, setCustomUserClaimsMock } =
+        crearServicioGoogle({
+          existe: true,
+          datos: {
+            tipo: 'cliente',
+            nombre: 'Ana Guardada',
+            correo: 'ana@gmail.com',
+            activo: true,
+          },
+        });
+
+      const resultado = await servicio.asegurarPerfilGoogle(usuarioGoogle);
+
+      expect(resultado.nombre).toBe('Ana Guardada');
+      expect(setMock).not.toHaveBeenCalled();
+      expect(setCustomUserClaimsMock).not.toHaveBeenCalled();
     });
   });
 });
