@@ -2,6 +2,7 @@ export interface Configuracion {
   puerto: number;
   corsOrigenes: string[];
   vencimientoAutomatico: boolean;
+  recordatoriosAutomaticos: boolean;
   firebase: {
     projectId?: string;
     clientEmail?: string;
@@ -33,6 +34,8 @@ export default (): Configuracion => ({
     .filter(Boolean),
   // Con VENCIMIENTO_AUTOMATICO=false la tarea programada no corre (MVP-25).
   vencimientoAutomatico: process.env.VENCIMIENTO_AUTOMATICO !== 'false',
+  // Con RECORDATORIOS_AUTOMATICOS=false la tarea del recordatorio no corre (BE#112).
+  recordatoriosAutomaticos: process.env.RECORDATORIOS_AUTOMATICOS !== 'false',
   firebase: {
     projectId: process.env.FIREBASE_PROJECT_ID || undefined,
     clientEmail: process.env.FIREBASE_CLIENT_EMAIL || undefined,
