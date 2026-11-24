@@ -159,7 +159,7 @@ describe('notificaciones-texto.util (MVP-28)', () => {
         zonaHoraria: ZONA,
       }),
     ).toBe(
-      'Recuerda la cita SRV-7KQ2MX de Juan Pérez: Corte de cabello el 25/11/2026 a las 10:00.',
+      'Juan Pérez tiene la cita SRV-7KQ2MX de Corte de cabello el 25/11/2026 a las 10:00.',
     );
   });
 });

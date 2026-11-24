@@ -215,7 +215,7 @@ describe('RecordatoriosCitaService (HU-C79, HU-N72, BE#112)', () => {
       expect(
         avisos(db)
           .map((a) => a.tipo)
-          .sort(),
+          .sort((a, b) => String(a).localeCompare(String(b))),
       ).toEqual(['RECORDATORIO_CITA', 'RECORDATORIO_CITA_NEGOCIO']);
       expect(enviar).toHaveBeenCalledTimes(1);
       expect(enviar.mock.calls[0][0].tokens).toEqual(['tok-c1']);
@@ -391,7 +391,10 @@ describe('RecordatoriosCitaService (HU-C79, HU-N72, BE#112)', () => {
       const { db, servicio } = preparar();
       db.sembrar('reservas/r1', reserva({ inicio: en(10) }));
       db.sembrar('reservas/r2', reserva({ inicio: en(20) }));
-      const original = NotificacionesService.prototype.avisarRecordatorioCita;
+      const original = Reflect.get(
+        NotificacionesService.prototype,
+        'avisarRecordatorioCita',
+      ) as (this: NotificacionesService, datos: unknown) => Promise<void>;
       let primera = true;
       vi.spyOn(
         NotificacionesService.prototype,
