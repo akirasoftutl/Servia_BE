@@ -63,6 +63,7 @@ El documento utiliza como ID el mismo `uid` entregado por Firebase Authenticatio
 | `correo` | string | Sí | Correo de la cuenta. La unicidad la administra Firebase Authentication. |
 | `telefono` | string | Sí | Teléfono de contacto (MVP-01, MVP-02). |
 | `activo` | boolean | Sí | Indica si la cuenta puede utilizar el sistema. Al desactivarla, la API también deshabilita al usuario en Firebase Authentication para que no pueda iniciar sesión (RN-08, MVP-03). |
+| `eliminandoEn` | timestamp | No | Marca temporal que escribe `DELETE /usuarios/yo` cuando el cliente pide eliminar su cuenta (HU-C14, T18, BE#116). Mientras exista, la cuenta no puede crear reservas ni usar el perfil; el documento se borra al terminar la baja. |
 | `foto` | map `{ id, url }` | No | Foto de perfil del cliente (HU-C11, T18). `id` es un UUID y `url` la dirección pública y estable en Supabase Storage (nunca la ruta interna). Ausente si no hay foto; solo clientes, una por cliente. La escribe solo la API (`POST` y `DELETE /usuarios/yo/foto`) y solo la ve el propio cliente en `GET /usuarios/yo`; el archivo está en `clientes/{uid}/{id}.{jpg\|png\|webp}` del bucket (`docs/supabase.md`). |
 | `creadoEn` | timestamp | Sí | Fecha de creación en UTC. |
 | `actualizadoEn` | timestamp | Sí | Última actualización en UTC. |
@@ -85,9 +86,29 @@ El documento utiliza como ID el mismo `uid` entregado por Firebase Authenticatio
 
 - No almacenar `password`.
 - El `uid` de Firebase Authentication es la identidad de la cuenta.
-- `foto`: al reemplazarla o quitarla la API borra el archivo anterior de Supabase. Al eliminar la cuenta del cliente (Servia_BE#116) hay que borrar también el archivo (`FotoPerfilService.borrarArchivo`); ningún dato de `foto` se expone en las rutas del negocio (reservas, clientes).
+- `foto`: al reemplazarla o quitarla la API borra el archivo anterior de Supabase. Al eliminar la cuenta del cliente (Servia_BE#116) también se borra el archivo (`FotoPerfilService.borrarArchivo`); ningún dato de `foto` se expone en las rutas del negocio (reservas, clientes).
 - La API valida el custom claim `tipo` para proteger endpoints específicos de cliente o negocio.
 - Un usuario no puede modificar directamente su documento desde las aplicaciones.
+
+### Eliminar la cuenta del cliente (HU-C14, T18, Servia_BE#116)
+
+`DELETE /usuarios/yo` (solo clientes, sin cuerpo; el `uid` sale del token, RN-04) responde 204. Política confirmada por el PO: **solo se puede si el cliente no tiene reservas por atender**.
+
+**Qué lo impide (409, no cambia nada).** Una reserva con `clienteUid` igual al del token, `inicio` futuro y estado efectivo `pendiente` (no vencida) o `confirmada` (`estadoEfectivo`, RN-57 a RN-59: una Pendiente con `venceEn` pasado cuenta como Rechazada por vencimiento aunque la tarea programada no haya corrido). No impiden la baja: Rechazada, Rechazada por vencimiento, Cancelada, Completada ni una Confirmada cuya cita ya empezó. El cuerpo del 409 es `{ statusCode, message, error, total, reservas: [{ id, folio, estado, inicio }] }`, con las más cercanas primero y hasta 10 en `reservas` (`total` es el número real; con más de 10, el mensaje añade «y N más»).
+
+**Orden de la baja** (una petición; cada paso tolera lo ya hecho, así que repetir la petición tras un fallo la termina):
+
+1. Transacción: lee las reservas futuras y el perfil; si ninguna impide la baja, escribe `eliminandoEn` en `usuarios/{uid}`.
+2. Borra los avisos del propio cliente (`notificaciones` con su `uid`), por lotes de 500.
+3. Cambia el nombre del cliente por «Cliente eliminado» en los avisos que recibió el negocio sobre sus reservas (`NUEVA_SOLICITUD`, `RESERVA_CANCELADA_CLIENTE`, `RESERVA_REPROGRAMADA`; el texto empieza con el nombre). Recorre las reservas del cliente por páginas de 500 y actualiza por lotes.
+4. Borra las subcolecciones de `usuarios/{uid}`: `tokens`, `preferencias`, `limites`, `favoritos` y las que existan.
+5. Borra la foto en Supabase (`FotoPerfilService.borrarArchivo`). **Si Supabase falla o no está configurado solo se registra en el log y la baja continúa** (lo pide la issue): el archivo queda en el almacenamiento y hay que borrarlo a mano.
+6. Borra `usuarios/{uid}`.
+7. Borra el usuario de Firebase Authentication, **al final**. Si falla, 503: el perfil y los datos ya no existen, el usuario sigue en Authentication y repetir `DELETE /usuarios/yo` con el mismo token termina el trabajo (`auth/user-not-found` cuenta como hecho). Cualquier fallo anterior también responde 503 y se reintenta igual.
+
+**Qué se conserva.** Todas las reservas del cliente, sin cambios. La reserva no copia nombre, teléfono ni correo, solo `clienteUid` (un id que ya no apunta a ningún perfil), así que no hay datos personales que borrar en `reservas`. El negocio ve al cliente como **«Cliente eliminado»** (`telefono` y `correo` en `null`) cuando `usuarios/{uid}` no existe o tiene `eliminandoEn`: detalle y listado de reservas, al completar una reserva y en Clientes e historial. El historial y las estadísticas del negocio no cambian. Los reportes a soporte (`reportes`) y `observaciones` de las reservas **no se tocan**: están por confirmar con el PO.
+
+**Carrera con una reserva nueva.** `ReservasClienteService.crear` lee `usuarios/{uid}` dentro de su transacción y responde 403 si la cuenta tiene `eliminandoEn` o ya no tiene perfil. Como la baja escribe esa marca en una transacción que también leyó las reservas futuras, Firestore serializa las dos: o la reserva se crea antes y la baja responde 409, o la baja marca primero y la reserva se rechaza. Quedan fuera (sin datos personales): un favorito o un token de push registrado entre el paso 4 y el 6 quedaría huérfano bajo un perfil ya borrado.
 
 ---
 
@@ -553,7 +574,7 @@ Es la colección central del flujo de reservas.
 | Campo | Tipo | Requerido | Descripción |
 |---|---|---:|---|
 | `folio` | string | Sí | Identificador corto que se le muestra al cliente. Lo genera la API: `SRV-` y 6 caracteres en mayúsculas, sin `0`, `O`, `1` ni `I` para que no se confundan (por ejemplo `SRV-7KQ2MX`). Se comprueba que no exista dentro de la misma transacción que crea la reserva. |
-| `clienteUid` | string | Sí | UID del cliente que solicita la reserva. |
+| `clienteUid` | string | Sí | UID del cliente que solicita la reserva. Si el cliente elimina su cuenta (HU-C14) la reserva se conserva con este UID, que ya no apunta a ningún perfil: el negocio ve «Cliente eliminado». |
 | `negocioId` | string | Sí | ID del negocio. |
 | `servicio` | map | Sí | Snapshot del servicio reservado. |
 | `inicio` | timestamp | Sí | Inicio de la cita en UTC. |
@@ -678,7 +699,7 @@ Representa una notificación asociada a un usuario.
 
 Para un negocio, `uid` es el `uid` del dueño, que también es el ID del negocio.
 
-Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. Con la reprogramación se agrega `RESERVA_REPROGRAMADA`: el cuerpo lleva folio, nombre del cliente, servicio, fecha y hora anteriores y nuevas en la zona del negocio y advierte que la solicitud espera su respuesta. Todos llevan `reservaId` para que el push abra el detalle en el panel. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea, cancela o mueve igual y el aviso sigue disponible en `GET /notificaciones`. El push de `RESERVA_REPROGRAMADA` respeta la preferencia `nuevaSolicitud` del negocio (T15); la bandeja se crea siempre (D9). Cada negocio solo recibe los avisos de sus propias reservas (RN-46).
+Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. Con la reprogramación se agrega `RESERVA_REPROGRAMADA`: el cuerpo lleva folio, nombre del cliente, servicio, fecha y hora anteriores y nuevas en la zona del negocio y advierte que la solicitud espera su respuesta. Todos llevan `reservaId` para que el push abra el detalle en el panel. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea, cancela o mueve igual y el aviso sigue disponible en `GET /notificaciones`. El push de `RESERVA_REPROGRAMADA` respeta la preferencia `nuevaSolicitud` del negocio (T15); la bandeja se crea siempre (D9). Cada negocio solo recibe los avisos de sus propias reservas (RN-46). Si el cliente elimina su cuenta (HU-C14), los avisos que recibió el negocio conservan el texto pero con «Cliente eliminado» en lugar del nombre, y los avisos del propio cliente se borran.
 
 La API crea las notificaciones y envía el push correspondiente mediante FCM.
 
