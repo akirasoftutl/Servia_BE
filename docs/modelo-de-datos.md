@@ -556,12 +556,12 @@ pendiente
     └── cancelada               el cliente la retira antes de la cita (D4)
 
 confirmada
-    ├── pendiente               el cliente reprograma fecha/hora o servicio (HU-C71 a HU-C73, propuesta pendiente de PO)
+    ├── pendiente               el cliente reprograma fecha/hora o servicio hasta 24 h antes de la cita (HU-C71 a HU-C73, T18)
     ├── completada              el negocio la marca después de la hora de inicio (MVP-27)
     └── cancelada               el cliente hasta 24 h antes; el negocio antes de la cita, con motivo (D4, RN-50)
 ```
 
-Una reserva `rechazada`, `rechazada_vencimiento`, `cancelada` o `completada` no vuelve a `pendiente` ni a `confirmada`, y una `completada` no se modifica (RN-52 a RN-54, RN-59). La única vuelta a `pendiente` es la reprogramación de una `confirmada` por el cliente, todavía propuesta en «Por confirmar con el PO» (decisión T18, 22/11/2026): por ahora solo se permite hasta 24 horas antes de la cita y el negocio debe volver a responder (HU-N69). El detalle expone `reprogramable`, `reprogramableHasta` y `motivoNoReprogramable` con la misma regla (HU-C74).
+Una reserva `rechazada`, `rechazada_vencimiento`, `cancelada` o `completada` no vuelve a `pendiente` ni a `confirmada`, y una `completada` no se modifica (RN-52 a RN-54, RN-59). La única vuelta a `pendiente` es la reprogramación de una `confirmada` por el cliente (decisión T18, confirmada por el PO el 22/11/2026): se permite hasta 24 horas antes de la cita, libera el horario anterior y el negocio debe volver a responder (HU-N69). Una `pendiente` no vencida también se puede reprogramar antes de la cita y sigue `pendiente`; una vencida, rechazada, cancelada, completada o con la cita ya empezada no. El detalle expone `reprogramable`, `reprogramableHasta` y `motivoNoReprogramable` con la misma regla (HU-C74).
 
 ### Vencimiento
 
@@ -636,7 +636,7 @@ Representa una notificación asociada a un usuario.
 | `RESERVA_CANCELADA_NEGOCIO` | Cliente | El negocio canceló; el cuerpo lleva el motivo (MVP-26, MVP-28) |
 | `NUEVA_SOLICITUD` | Negocio | Llegó una solicitud nueva (MVP-29) |
 | `RESERVA_CANCELADA_CLIENTE` | Negocio | El cliente retiró o canceló una reserva (MVP-21, MVP-29) |
-| `RESERVA_REPROGRAMADA` | Negocio | El cliente cambió la fecha, la hora o el servicio de una reserva (HU-N69, propuesta pendiente de PO) |
+| `RESERVA_REPROGRAMADA` | Negocio | El cliente cambió la fecha, la hora o el servicio de una reserva (HU-N69, T18) |
 
 Para un negocio, `uid` es el `uid` del dueño, que también es el ID del negocio.
 
@@ -870,7 +870,7 @@ Para mantener el modelo simple durante el MVP:
 3. Un negocio maneja una capacidad de atención a la vez; por ello no se permiten reservas traslapadas.
 4. La reserva requiere aprobación del negocio.
 5. Una reserva pendiente vence en un máximo de dos horas, o a la hora de la cita si llega antes (D5).
-6. En el MVP una reserva no se edita: solo cambia de estado según el ciclo de vida de la sección 11. Después del MVP se propuso permitir reprogramarla (HU-C71 a HU-C74, decisión T18); las reglas siguen en «Por confirmar con el PO» hasta que el PO las confirme.
+6. En el MVP una reserva no se edita: solo cambia de estado según el ciclo de vida de la sección 11. Fuera del MVP, la decisión T18 (confirmada por el PO el 22/11/2026) permite al cliente reprogramarla (HU-C71 a HU-C74): una Pendiente no vencida antes de la cita o una Confirmada hasta 24 horas antes; vuelve a Pendiente.
 7. Los pagos no forman parte de este modelo base mientras no sean incluidos en el alcance del MVP.
 8. Firestore no se utiliza como buscador de texto completo.
 

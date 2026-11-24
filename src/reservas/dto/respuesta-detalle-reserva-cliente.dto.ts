@@ -69,7 +69,7 @@ export class RespuestaDetalleReservaClienteDto extends OmitType(
 
   @ApiProperty({
     description:
-      'Si el cliente puede reprogramar ahora (HU-C74); misma regla propuesta que PATCH /reservas/mias/:id/reprogramar: solo confirmadas hasta 24 horas antes.',
+      'Si el cliente puede reprogramar ahora (HU-C74); misma regla que PATCH /reservas/mias/:id/reprogramar (T18): una Pendiente no vencida hasta la hora de la cita o una Confirmada hasta 24 horas antes.',
     example: false,
   })
   reprogramable!: boolean;
