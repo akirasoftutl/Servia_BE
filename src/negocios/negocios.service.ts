@@ -8,6 +8,7 @@ import {
   distanciaKm,
   codificarGeohash,
   esCoordenadas,
+  normalizarUbicacion,
 } from './geohash.util.js';
 import { esDireccionCompleta, leerDireccion } from './direccion.util.js';
 import {
@@ -1463,16 +1464,17 @@ export class NegociosService {
         .get();
       for (const doc of snapshot.docs) {
         const datos = doc.data();
+        const ubicacion = normalizarUbicacion(datos.ubicacion);
         // RN-08, RN-10, RN-11 y T10: visible manda; activo protege datos desactualizados.
         if (
           datos.visible !== true ||
           datos.activo === false ||
-          !esCoordenadas(datos.ubicacion) ||
+          !ubicacion ||
           typeof datos.geohash !== 'string' ||
           !/^[0-9bcdefghjkmnpqrstuvwxyz]{9}$/.test(datos.geohash)
         )
           continue;
-        const distancia = distanciaKm(filtro, datos.ubicacion);
+        const distancia = distanciaKm(filtro, ubicacion);
         if (distancia > filtro.radioKm) continue;
         candidatos.set(doc.id, {
           id: doc.id,
@@ -1481,6 +1483,7 @@ export class NegociosService {
           fotos: normalizarFotos(datos.fotos),
           aceptaReservas:
             datos.tieneHorario === true && datos.aceptaReservas === true,
+          ubicacion,
           distanciaKm: distancia,
         });
       }
@@ -1498,6 +1501,7 @@ export class NegociosService {
           categoriaId: item.categoriaId,
           fotos: item.fotos,
           aceptaReservas: item.aceptaReservas,
+          ubicacion: item.ubicacion,
           distanciaKm: Number(item.distanciaKm.toFixed(1)),
         })),
     };
@@ -1575,7 +1579,7 @@ export class NegociosService {
       categoriaId: datos.categoriaId ?? '',
       categoria: datos.categoriaId ?? '',
       ...leerDireccion(datos),
-      ubicacion: datos.ubicacion ?? null,
+      ubicacion: normalizarUbicacion(datos.ubicacion),
       telefono: datos.telefono ?? '',
       correoContacto: datos.correoContacto || undefined,
       aceptaReservas,
@@ -2187,7 +2191,7 @@ export class NegociosService {
       telefono: datos.telefono ?? '',
       correoContacto: datos.correoContacto || undefined,
       ...leerDireccion(datos),
-      ubicacion: datos.ubicacion ?? null,
+      ubicacion: normalizarUbicacion(datos.ubicacion),
       zonaHoraria: datos.zonaHoraria ?? 'America/Mexico_City',
       activo: Boolean(datos.activo ?? true),
       perfilCompleto,

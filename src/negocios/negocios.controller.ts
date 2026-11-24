@@ -770,7 +770,7 @@ export class NegociosController {
   @ApiOperation({
     summary: 'Consultar negocios cercanos (HU-C93)',
     description:
-      'Consulta pública: solo negocios visibles y activos (RN-08, RN-10, RN-11, T10), con ubicación y geohash. Radio por omisión 5 km, máximo 20 km; hasta 50 resultados por distancia ascendente, sin cursor. Incluye negocios con reservas pausadas. Las coordenadas del cliente no se guardan ni se registran; el geohash es interno.',
+      'Consulta pública: solo negocios visibles y activos (RN-08, RN-10, RN-11, T10), con ubicación y geohash. Radio por omisión 5 km, máximo 20 km; hasta 50 resultados por distancia ascendente, sin cursor. Cada item incluye ubicacion ({ lat, lng }) y distanciaKm. Incluye negocios con reservas pausadas. Las coordenadas del cliente no se guardan ni se registran; el geohash es interno.',
   })
   @ApiOkResponse({ type: RespuestaNegociosCercanosDto })
   @ApiBadRequestResponse({

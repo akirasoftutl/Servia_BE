@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsNumber, Max, Min } from 'class-validator';
 import { NegocioPublicoDto } from './respuesta-negocios.dto.js';
+import { UbicacionDto } from './ubicacion.dto.js';
 
 const numeroConsulta = ({ value }: { value: unknown }) =>
   typeof value === 'string' && value.trim() ? Number(value) : NaN;
@@ -44,6 +45,13 @@ export class NegociosCercanosDto {
 }
 
 export class NegocioCercanoDto extends NegocioPublicoDto {
+  @ApiProperty({
+    type: UbicacionDto,
+    nullable: true,
+    description: 'Ubicación del negocio ({ lat, lng }); null si no es válida.',
+  })
+  ubicacion!: UbicacionDto | null;
+
   @ApiProperty({
     description: 'Distancia en kilómetros, redondeada a un decimal.',
     example: 1.2,
