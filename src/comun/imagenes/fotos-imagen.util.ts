@@ -1,7 +1,13 @@
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 
-export const MAX_FOTO_BYTES = 5 * 1024 * 1024;
+/**
+ * Tope único de tamaño de toda foto que sube la API: 5 MB, JPEG, PNG o WebP.
+ * Para las fotos del negocio es la decisión T13; para la foto de perfil del
+ * cliente (HU-C11, T18) es la propuesta de la issue Servia_BE#115, por confirmar
+ * con el PO. Si el PO cambia el tope, se cambia aquí y rige para ambas.
+ */
 export const MAX_FOTO_MB = 5;
+export const MAX_FOTO_BYTES = MAX_FOTO_MB * 1024 * 1024;
 export const MENSAJE_FOTO_GRANDE = `La foto supera el tamaño máximo de ${MAX_FOTO_MB} MB.`;
 export const MENSAJE_IMAGEN_INVALIDA =
   'El archivo debe ser una imagen JPEG, PNG o WebP válida.';
