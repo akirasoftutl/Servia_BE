@@ -299,7 +299,7 @@ Catálogo de categorías para clasificar los **servicios** de un negocio (HU-N28
 
 ### Catálogo inicial
 
-Propuesta del equipo y de la issue Servia_BE#120, **confirmada por el PO** («lo recomendado», 24/11/2026) a falta de la revisión de Codex. Vive solo en `CATEGORIAS_SERVICIO_INICIALES` (`src/negocios/categorias-servicio.util.ts`). Se siembra con el mismo mecanismo que `categorias`: la primera vez que se consulta `GET /categorias-servicio` (o al asignar una categoría) si la colección está vacía, y con `src/negocios/scripts/sembrar-categorias.ts`; el sembrado usa `merge`, no pisa los cambios de nombre u orden hechos a mano.
+Propuesta del equipo y de la issue Servia_BE#120, **aprobada por el PO el 24/11/2026** como catálogo de arranque (editable en la base). Vive solo en `CATEGORIAS_SERVICIO_INICIALES` (`src/negocios/categorias-servicio.util.ts`). Se siembra con el mismo mecanismo que `categorias`: la primera vez que se consulta `GET /categorias-servicio` (o al asignar una categoría) si la colección está vacía, y con `src/negocios/scripts/sembrar-categorias.ts`; el sembrado usa `merge`, no pisa los cambios de nombre u orden hechos a mano.
 
 | Categoría del negocio | ID → `nombre` (orden 1, 2, ...) |
 |---|---|

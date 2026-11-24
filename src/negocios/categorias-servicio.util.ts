@@ -3,9 +3,10 @@ import type { CategoriaServicioDto } from './dto/categoria-servicio.dto.js';
 /**
  * Categorías por servicio (HU-N28, HU-N31 a HU-N34, T18, Servia_BE#120).
  *
- * Todo lo que sigue es PROPUESTA de la issue y del equipo, CONFIRMADA POR EL PO
- * («lo recomendado», 24/11/2026) a falta de la revisión de Codex. Cada valor
- * vive solo aquí: DTO, Swagger, mensajes y pruebas lo toman de estas constantes.
+ * Lo que sigue lo propuso el equipo y el PO lo aprobó el 24/11/2026 como
+ * catálogo de arranque (la lista vive en la base y se puede editar sin tocar
+ * la app). Cada valor vive solo aquí: DTO, Swagger, mensajes y pruebas lo
+ * toman de estas constantes.
  */
 
 /** Largo máximo de la categoría personalizada (HU-N34), después de recortar. */
