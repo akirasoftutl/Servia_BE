@@ -104,7 +104,7 @@ export class FirestoreEnMemoria {
           if (!actual) {
             throw new Error(`El documento ${ref.path} no existe.`);
           }
-          this.escribir(ref.path, { ...actual, ...datos });
+          this.escribir(ref.path, aplicarCambios(actual, datos));
         });
         return lote;
       },
@@ -511,6 +511,14 @@ export class Transaccion {
         throw new Error(`El documento ${ref.path} ya existe.`);
       }
       this.db.escribir(ref.path, datos);
+    });
+    return this;
+  }
+
+  /** Como `Transaction.set` sin `merge`: reemplaza el documento. */
+  set(ref: Documento, datos: Datos): this {
+    this.escrituras.push(() => {
+      this.db.escribir(ref.path, aplicarCambios({}, datos));
     });
     return this;
   }

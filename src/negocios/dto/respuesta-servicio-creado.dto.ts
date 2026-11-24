@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CategoriaServicioAsignadaDto } from './categoria-servicio.dto.js';
 
 /**
  * Respuesta de la creación de un servicio (POST /negocios/mio/servicios).
@@ -49,6 +50,24 @@ export class RespuestaServicioCreadoDto {
     example: false,
   })
   tuvoReservas!: boolean;
+
+  @ApiProperty({
+    description:
+      'Categoría del catálogo asignada al servicio (HU-N28); el nombre sale del catálogo al leer. null si no tiene (los servicios anteriores se leen así).',
+    type: CategoriaServicioAsignadaDto,
+    nullable: true,
+    example: { id: 'corte-caballero', nombre: 'Corte de caballero' },
+  })
+  categoriaServicio!: CategoriaServicioAsignadaDto | null;
+
+  @ApiProperty({
+    description:
+      'Categoría escrita por el negocio (HU-N34), hasta 40 caracteres. null si no tiene. Excluyente con `categoriaServicio`.',
+    type: String,
+    nullable: true,
+    example: null,
+  })
+  categoriaPersonalizada!: string | null;
 
   @ApiPropertyOptional({
     description: 'Fecha y hora de creación en formato ISO',
