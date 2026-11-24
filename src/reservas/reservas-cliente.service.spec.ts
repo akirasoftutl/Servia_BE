@@ -64,9 +64,11 @@ function preparar() {
   const disponibilidad = new DisponibilidadService(firebase);
   const avisarSolicitudRegistrada = vi.fn().mockResolvedValue(undefined);
   const avisarNuevaSolicitud = vi.fn().mockResolvedValue(undefined);
+  const avisarReservaReprogramada = vi.fn().mockResolvedValue(undefined);
   const notificaciones = {
     avisarSolicitudRegistrada,
     avisarNuevaSolicitud,
+    avisarReservaReprogramada,
   } as unknown as NotificacionesService;
   const servicio = new ReservasClienteService(
     firebase,
@@ -81,6 +83,7 @@ function preparar() {
     notificaciones,
     avisarSolicitudRegistrada,
     avisarNuevaSolicitud,
+    avisarReservaReprogramada,
     reservas,
   };
 }
@@ -531,5 +534,597 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
     );
     expect(avisarSolicitudRegistrada).not.toHaveBeenCalled();
     expect(avisarNuevaSolicitud).not.toHaveBeenCalled();
+  });
+});
+
+const NUEVO_INICIO_TEXTO = '2026-11-11T10:00:00-06:00';
+const NUEVO_INICIO_UTC = new Date('2026-11-11T16:00:00.000Z');
+const NUEVO_FIN_UTC = new Date('2026-11-11T17:00:00.000Z');
+
+function prepararConfirmada(cambios: Record<string, unknown> = {}) {
+  const contexto = preparar();
+  contexto.db.sembrar('reservas/r1', {
+    clienteUid: 'c1',
+    negocioId: 'n1',
+    folio: 'SRV-7KQ2MX',
+    estado: 'confirmada',
+    servicio: { id: 's1', nombre: 'Corte', precio: 150, duracionMin: 60 },
+    inicio: INICIO_UTC,
+    fin: new Date('2026-11-10T17:00:00.000Z'),
+    venceEn: new Date(AHORA.getTime() + 2 * 60 * 60 * 1000),
+    observaciones: 'Sin tijera',
+    ...cambios,
+  });
+  return contexto;
+}
+
+describe('ReservasClienteService.reprogramar (HU-C71 a HU-C73)', () => {
+  it('mueve la reserva, la devuelve pendiente y avisa al negocio', async () => {
+    const { db, servicio, avisarReservaReprogramada, reservas } =
+      prepararConfirmada();
+
+    const respuesta = await servicio.reprogramar(cliente(), 'r1', {
+      inicio: NUEVO_INICIO_TEXTO,
+    });
+
+    expect(respuesta).toEqual({
+      id: 'r1',
+      folio: 'SRV-7KQ2MX',
+      estado: 'pendiente',
+      inicio: NUEVO_INICIO_UTC.toISOString(),
+      fin: NUEVO_FIN_UTC.toISOString(),
+      precio: 150,
+      duracionMin: 60,
+      venceEn: '2026-11-09T17:00:00.000Z',
+      reprogramadaEn: AHORA.toISOString(),
+    });
+    expect(db.almacen.get('reservas/r1')).toMatchObject({
+      folio: 'SRV-7KQ2MX',
+      clienteUid: 'c1',
+      inicio: NUEVO_INICIO_UTC,
+      fin: NUEVO_FIN_UTC,
+      servicio: { id: 's1', nombre: 'Corte', precio: 150, duracionMin: 60 },
+      estado: 'pendiente',
+      venceEn: new Date('2026-11-09T17:00:00.000Z'),
+      actualizadaEn: AHORA,
+      reprogramadaEn: AHORA,
+      observaciones: 'Sin tijera',
+    });
+    expect(db.almacen.get('reservas/r1')).not.toHaveProperty('motivo');
+    expect(db.almacen.get('reservas/r1')).not.toHaveProperty('canceladaPor');
+    expect(db.almacen.get('negocios/n1')?.actualizadoEn).toBeDefined();
+    expect(avisarReservaReprogramada).toHaveBeenCalledExactlyOnceWith({
+      negocioId: 'n1',
+      clienteUid: 'c1',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicioAnterior: INICIO_UTC,
+      inicioNuevo: NUEVO_INICIO_UTC,
+    });
+    expect(reservas()).toHaveLength(1);
+  });
+
+  describe('reserva Pendiente (decisión T18)', () => {
+    const PENDIENTE = {
+      estado: 'pendiente',
+      // Plazo original a 30 min: reprogramar no puede alargarlo (RN-57, T18).
+      venceEn: new Date(AHORA.getTime() + 30 * 60 * 1000),
+    };
+    const VENCE_ORIGINAL = new Date('2026-11-09T15:30:00.000Z');
+
+    it('Pendiente a nuevo horario: sigue Pendiente, conserva el venceEn original y libera el horario anterior', async () => {
+      const { db, servicio, disponibilidad, avisarReservaReprogramada } =
+        prepararConfirmada(PENDIENTE);
+
+      const respuesta = await servicio.reprogramar(cliente(), 'r1', {
+        inicio: NUEVO_INICIO_TEXTO,
+      });
+
+      expect(respuesta).toMatchObject({
+        estado: 'pendiente',
+        inicio: NUEVO_INICIO_UTC.toISOString(),
+        venceEn: VENCE_ORIGINAL.toISOString(),
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        estado: 'pendiente',
+        inicio: NUEVO_INICIO_UTC,
+        venceEn: VENCE_ORIGINAL,
+        reprogramadaEn: AHORA,
+      });
+      expect(avisarReservaReprogramada).toHaveBeenCalledOnce();
+      // RN-41, D2: el horario anterior (10:00 del martes) queda libre.
+      const horas = (await disponibilidad.consultar(
+        'n1',
+        's1',
+        '2026-11-10',
+      )) as HoraDisponibilidadDto[];
+      expect(horas.find((hora) => hora.hora === '10:00')?.disponible).toBe(
+        true,
+      );
+    });
+
+    it('Pendiente: venceEn = min(venceEn original, nuevo inicio) si la cita nueva llega antes del plazo', async () => {
+      const { db, servicio } = prepararConfirmada({
+        ...PENDIENTE,
+        venceEn: new Date(AHORA.getTime() + 100 * 60 * 1000),
+      });
+      // 10:30 en México = 16:30 UTC; el plazo original vence a las 16:40 UTC.
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: '2026-11-09T10:30:00-06:00',
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        estado: 'pendiente',
+        venceEn: new Date('2026-11-09T16:30:00.000Z'),
+      });
+    });
+
+    it('Pendiente: reprogramaciones repetidas nunca extienden venceEn', async () => {
+      const { db, servicio } = prepararConfirmada(PENDIENTE);
+      const textos = [
+        '2026-11-11T10:00:00-06:00',
+        '2026-11-12T10:00:00-06:00',
+        '2026-11-10T11:00:00-06:00',
+      ];
+      for (const [i, inicio] of textos.entries()) {
+        // Pasa el tiempo, pero siempre dentro del plazo original (15:30 UTC).
+        vi.setSystemTime(new Date(AHORA.getTime() + i * 5 * 60 * 1000));
+        await servicio.reprogramar(cliente(), 'r1', { inicio });
+        expect(db.almacen.get('reservas/r1')).toMatchObject({
+          estado: 'pendiente',
+          venceEn: VENCE_ORIGINAL,
+        });
+      }
+    });
+
+    it('Pendiente ya vencida no es reprogramable: no hay venceEn en el pasado que acotar', async () => {
+      const { db, servicio } = prepararConfirmada({
+        estado: 'pendiente',
+        venceEn: new Date(AHORA.getTime() - 1),
+      });
+      const original = { ...db.almacen.get('reservas/r1') };
+      await expect(
+        servicio.reprogramar(cliente(), 'r1', {
+          inicio: NUEVO_INICIO_TEXTO,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(db.almacen.get('reservas/r1')).toEqual(original);
+    });
+
+    it('Confirmada a Pendiente: venceEn = min(ahora + 2 h, nuevo inicio), es solicitud nueva', async () => {
+      const { db, servicio } = prepararConfirmada({
+        venceEn: new Date(AHORA.getTime() - 60 * 60 * 1000),
+      });
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: NUEVO_INICIO_TEXTO,
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        estado: 'pendiente',
+        venceEn: new Date('2026-11-09T17:00:00.000Z'),
+      });
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: '2026-11-11T10:30:00-06:00',
+      });
+      // Ahora es Pendiente: ya no se alarga aunque pase por «ahora + 2 h».
+      vi.setSystemTime(new Date(AHORA.getTime() + 60 * 60 * 1000));
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: '2026-11-12T10:00:00-06:00',
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        venceEn: new Date('2026-11-09T17:00:00.000Z'),
+      });
+    });
+
+    it('Confirmada a Pendiente: venceEn no pasa del nuevo inicio si la cita queda a menos de 2 horas', async () => {
+      const { db, servicio } = prepararConfirmada({
+        inicio: new Date(AHORA.getTime() + 25 * 60 * 60 * 1000),
+      });
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: '2026-11-09T10:30:00-06:00',
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        estado: 'pendiente',
+        venceEn: new Date('2026-11-09T16:30:00.000Z'),
+      });
+    });
+
+    it('Pendiente: puede moverse 30 minutos sin chocar consigo misma (RN-30, RN-41)', async () => {
+      const { db, servicio } = prepararConfirmada(PENDIENTE);
+      await expect(
+        servicio.reprogramar(cliente(), 'r1', {
+          inicio: '2026-11-10T10:30:00-06:00',
+        }),
+      ).resolves.toHaveProperty('estado', 'pendiente');
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        estado: 'pendiente',
+        inicio: new Date('2026-11-10T16:30:00.000Z'),
+      });
+    });
+
+    it('Pendiente: puede cambiar de servicio en el mismo horario', async () => {
+      const { db, servicio } = prepararConfirmada(PENDIENTE);
+      db.sembrar('negocios/n1/servicios/s2', {
+        nombre: 'Tinte',
+        precio: 300,
+        duracionMin: 90,
+        activo: true,
+      });
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: INICIO,
+        servicioId: 's2',
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        estado: 'pendiente',
+        servicio: { id: 's2', nombre: 'Tinte', precio: 300, duracionMin: 90 },
+      });
+    });
+
+    it('Pendiente sin cambios responde 400 (no 409) y no escribe', async () => {
+      const { db, servicio } = prepararConfirmada(PENDIENTE);
+      const original = { ...db.almacen.get('reservas/r1') };
+      await expect(
+        servicio.reprogramar(cliente(), 'r1', { inicio: INICIO }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(db.almacen.get('reservas/r1')).toEqual(original);
+    });
+
+    it('reintentar el mismo cuerpo tras reprogramar responde 400 de «sin cambios», no un 409 engañoso', async () => {
+      const { servicio } = prepararConfirmada();
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: NUEVO_INICIO_TEXTO,
+      });
+      await expect(
+        servicio.reprogramar(cliente(), 'r1', { inicio: NUEVO_INICIO_TEXTO }),
+      ).rejects.toMatchObject({
+        status: 400,
+        message: 'No hay cambios: elige otra fecha, otra hora u otro servicio.',
+      });
+    });
+  });
+
+  it('no cuenta la propia reserva: permite moverla 30 minutos aunque traslape su intervalo anterior (HU-C72)', async () => {
+    const { servicio, disponibilidad } = prepararConfirmada();
+    await servicio.reprogramar(cliente(), 'r1', {
+      inicio: '2026-11-10T10:30:00-06:00',
+    });
+
+    const horas = (await disponibilidad.consultar(
+      'n1',
+      's1',
+      '2026-11-10',
+    )) as HoraDisponibilidadDto[];
+    // El servicio dura 60 min: desde 10:30 sigue ocupando la rejilla de 10:00.
+    expect(horas.find((hora) => hora.hora === '09:30')?.disponible).toBe(true);
+    expect(horas.find((hora) => hora.hora === '10:00')?.disponible).toBe(false);
+    expect(horas.find((hora) => hora.hora === '10:30')?.disponible).toBe(false);
+    expect(horas.find((hora) => hora.hora === '11:30')?.disponible).toBe(true);
+  });
+
+  it('copia el servicio nuevo y marca tuvoReservas cuando cambia de servicio (MVP-09, D6)', async () => {
+    const { db, servicio, avisarReservaReprogramada } = prepararConfirmada();
+    db.sembrar('negocios/n1/servicios/s2', {
+      nombre: 'Tinte',
+      precio: 300,
+      duracionMin: 90,
+      activo: true,
+      tuvoReservas: false,
+    });
+
+    await servicio.reprogramar(cliente(), 'r1', {
+      inicio: INICIO,
+      servicioId: 's2',
+    });
+
+    expect(db.almacen.get('reservas/r1')).toMatchObject({
+      servicio: { id: 's2', nombre: 'Tinte', precio: 300, duracionMin: 90 },
+      fin: new Date('2026-11-10T17:30:00.000Z'),
+    });
+    expect(db.almacen.get('negocios/n1/servicios/s2')?.tuvoReservas).toBe(true);
+    expect(avisarReservaReprogramada).toHaveBeenCalledWith(
+      expect.objectContaining({ servicioNombre: 'Tinte' }),
+    );
+  });
+
+  it('responde 400 y no escribe si no hay cambios', async () => {
+    const { db, servicio, avisarReservaReprogramada } = prepararConfirmada();
+    const original = { ...db.almacen.get('reservas/r1') };
+
+    await expect(
+      servicio.reprogramar(cliente(), 'r1', { inicio: INICIO }),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'No hay cambios: elige otra fecha, otra hora u otro servicio.',
+    });
+    expect(db.almacen.get('reservas/r1')).toEqual(original);
+    expect(avisarReservaReprogramada).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'cancelada',
+      { estado: 'cancelada' },
+      'Esta reserva ya no se puede cambiar porque está cancelada.',
+    ],
+    [
+      'rechazada',
+      { estado: 'rechazada' },
+      'Esta reserva ya no se puede cambiar porque está rechazada.',
+    ],
+    [
+      'completada',
+      { estado: 'completada' },
+      'Esta reserva ya no se puede cambiar porque está completada.',
+    ],
+    [
+      'pendiente vencida',
+      { estado: 'pendiente', venceEn: new Date(AHORA.getTime() - 1) },
+      'Esta solicitud venció sin respuesta del negocio y ya no se puede cambiar.',
+    ],
+    [
+      'rechazada por vencimiento',
+      { estado: 'rechazada_vencimiento' },
+      'Esta solicitud venció sin respuesta del negocio y ya no se puede cambiar.',
+    ],
+    [
+      'pendiente con la cita pasada',
+      {
+        estado: 'pendiente',
+        inicio: new Date(AHORA.getTime() - 60 * 60 * 1000),
+      },
+      'La cita ya pasó; esta reserva ya no se puede cambiar.',
+    ],
+    [
+      'pendiente con la cita justo ahora',
+      { estado: 'pendiente', inicio: AHORA },
+      'La cita ya pasó; esta reserva ya no se puede cambiar.',
+    ],
+    [
+      'con la cita pasada',
+      { inicio: new Date(AHORA.getTime() - 60 * 60 * 1000) },
+      'La cita ya pasó; esta reserva ya no se puede cambiar.',
+    ],
+    [
+      'a menos de 24 horas',
+      { inicio: new Date(AHORA.getTime() + 23 * 60 * 60 * 1000) },
+      'Solo puedes cambiar una reserva confirmada hasta 24 horas antes de la cita.',
+    ],
+  ])(
+    'responde 409 y no mueve nada si está %s',
+    async (_caso, cambios, mensaje) => {
+      const { db, servicio, avisarReservaReprogramada } =
+        prepararConfirmada(cambios);
+      const original = { ...db.almacen.get('reservas/r1') };
+
+      await expect(
+        servicio.reprogramar(cliente(), 'r1', { inicio: NUEVO_INICIO_TEXTO }),
+      ).rejects.toMatchObject({ status: 409, message: mensaje });
+      expect(db.almacen.get('reservas/r1')).toEqual(original);
+      expect(avisarReservaReprogramada).not.toHaveBeenCalled();
+    },
+  );
+
+  it('acepta el borde de 24 horas exactas', async () => {
+    const { servicio } = prepararConfirmada({
+      inicio: new Date(AHORA.getTime() + 24 * 60 * 60 * 1000),
+    });
+    await expect(
+      servicio.reprogramar(cliente(), 'r1', { inicio: NUEVO_INICIO_TEXTO }),
+    ).resolves.toHaveProperty('estado', 'pendiente');
+  });
+
+  it('responde 409 si el nuevo horario ya está ocupado', async () => {
+    const { db, servicio, avisarReservaReprogramada } = prepararConfirmada();
+    db.sembrar('reservas/r0', {
+      negocioId: 'n1',
+      estado: 'confirmada',
+      inicio: NUEVO_INICIO_UTC,
+      fin: NUEVO_FIN_UTC,
+    });
+
+    await expect(
+      servicio.reprogramar(cliente(), 'r1', { inicio: NUEVO_INICIO_TEXTO }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'El horario elegido ya no está disponible. Elige otro horario.',
+    });
+    expect(db.almacen.get('reservas/r1')).toHaveProperty(
+      'estado',
+      'confirmada',
+    );
+    expect(avisarReservaReprogramada).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'no existe',
+      (db: FirestoreEnMemoria) => db.almacen.delete('negocios/n1/servicios/s2'),
+    ],
+    [
+      'está inactivo',
+      (db: FirestoreEnMemoria) =>
+        db.sembrar('negocios/n1/servicios/s2', {
+          nombre: 'Tinte',
+          precio: 300,
+          duracionMin: 90,
+          activo: false,
+        }),
+    ],
+  ])('responde 404 si el servicio %s', async (_caso, cambiar) => {
+    const { db, servicio } = prepararConfirmada();
+    db.sembrar('negocios/n1/servicios/s2', {
+      nombre: 'Tinte',
+      precio: 300,
+      duracionMin: 90,
+      activo: true,
+    });
+    cambiar(db);
+
+    await expect(
+      servicio.reprogramar(cliente(), 'r1', {
+        inicio: INICIO,
+        servicioId: 's2',
+      }),
+    ).rejects.toMatchObject({
+      status: 404,
+      message: 'Servicio no encontrado o no está disponible.',
+    });
+  });
+
+  it.each(['no-existe', 'r1'])(
+    'responde el mismo 404 para %s si la reserva es ajena o inexistente',
+    async (id) => {
+      const { db, servicio, avisarReservaReprogramada } = prepararConfirmada();
+      db.sembrar('reservas/r1', {
+        ...db.almacen.get('reservas/r1'),
+        clienteUid: 'c2',
+      });
+      const original = [...db.almacen.entries()];
+
+      await expect(
+        servicio.reprogramar(cliente(), id, { inicio: NUEVO_INICIO_TEXTO }),
+      ).rejects.toMatchObject({
+        status: 404,
+        message: 'La reserva no existe.',
+      });
+      expect([...db.almacen.entries()]).toEqual(original);
+      expect(avisarReservaReprogramada).not.toHaveBeenCalled();
+    },
+  );
+
+  it('responde 401 sin token y 400 con un id inválido sin escribir', async () => {
+    const { db, servicio, avisarReservaReprogramada } = prepararConfirmada();
+    await expect(
+      servicio.reprogramar(undefined, 'r1', { inicio: NUEVO_INICIO_TEXTO }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    for (const id of ['a/b', '', '   ']) {
+      await expect(
+        servicio.reprogramar(cliente(), id, { inicio: NUEVO_INICIO_TEXTO }),
+      ).rejects.toMatchObject({
+        status: 400,
+        message: 'La reserva no es válida.',
+      });
+    }
+    expect(avisarReservaReprogramada).not.toHaveBeenCalled();
+    expect(db.almacen.get('reservas/r1')).toHaveProperty(
+      'estado',
+      'confirmada',
+    );
+  });
+
+  it('responde 409 si Firestore agota los reintentos (ABORTED)', async () => {
+    const { db, servicio, avisarReservaReprogramada } = prepararConfirmada();
+    vi.spyOn(db, 'runTransaction').mockRejectedValue(
+      new ErrorTransaccionAbortada(),
+    );
+    await expect(
+      servicio.reprogramar(cliente(), 'r1', { inicio: NUEVO_INICIO_TEXTO }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'El horario elegido ya no está disponible. Elige otro horario.',
+    });
+    expect(avisarReservaReprogramada).not.toHaveBeenCalled();
+  });
+
+  it('la reserva se mueve igual si falla el aviso al negocio', async () => {
+    const { servicio, avisarReservaReprogramada } = prepararConfirmada();
+    avisarReservaReprogramada.mockRejectedValueOnce(new Error('FCM caído'));
+    await expect(
+      servicio.reprogramar(cliente(), 'r1', { inicio: NUEVO_INICIO_TEXTO }),
+    ).resolves.toHaveProperty('folio', 'SRV-7KQ2MX');
+  });
+});
+
+describe('ReservasClienteService.consultarDisponibilidad (HU-C72)', () => {
+  it('no cuenta la reserva propia como ocupada, pero sí para la ruta pública', async () => {
+    const { servicio, disponibilidad } = prepararConfirmada();
+    const propias = (await servicio.consultarDisponibilidad(cliente(), 'r1', {
+      fecha: '2026-11-10',
+    })) as HoraDisponibilidadDto[];
+    const publicas = (await disponibilidad.consultar(
+      'n1',
+      's1',
+      '2026-11-10',
+    )) as HoraDisponibilidadDto[];
+
+    expect(propias.find((hora) => hora.hora === '10:00')).toEqual({
+      hora: '10:00',
+      disponible: true,
+    });
+    expect(publicas.find((hora) => hora.hora === '10:00')).toEqual({
+      hora: '10:00',
+      disponible: false,
+    });
+    expect(propias).toHaveLength(publicas.length);
+  });
+
+  it('sin fecha devuelve los 30 días y con otro servicio usa su duración', async () => {
+    const { db, servicio } = prepararConfirmada();
+    db.sembrar('negocios/n1/servicios/s2', {
+      nombre: 'Tinte',
+      precio: 300,
+      duracionMin: 90,
+      activo: true,
+    });
+    const dias = await servicio.consultarDisponibilidad(cliente(), 'r1', {});
+    expect(dias).toHaveLength(30);
+    expect(dias[0]).toEqual({ fecha: '2026-11-09', disponible: true });
+    const horas = (await servicio.consultarDisponibilidad(cliente(), 'r1', {
+      servicioId: 's2',
+      fecha: '2026-11-10',
+    })) as HoraDisponibilidadDto[];
+    expect(horas.find((hora) => hora.hora === '17:30')).toBeUndefined();
+  });
+
+  it('responde 404 si la reserva es ajena o inexistente y no revela datos', async () => {
+    const { db, servicio } = prepararConfirmada();
+    db.sembrar('reservas/r1', {
+      ...db.almacen.get('reservas/r1'),
+      clienteUid: 'c2',
+    });
+    for (const id of ['r1', 'no-existe']) {
+      await expect(
+        servicio.consultarDisponibilidad(cliente(), id, {}),
+      ).rejects.toMatchObject({
+        status: 404,
+        message: 'La reserva no existe.',
+      });
+    }
+  });
+
+  it('responde 400 por fecha inválida y 404 por servicio inactivo', async () => {
+    const { db, servicio } = prepararConfirmada();
+    db.sembrar('negocios/n1/servicios/s2', {
+      nombre: 'Tinte',
+      precio: 300,
+      duracionMin: 90,
+      activo: false,
+    });
+    await expect(
+      servicio.consultarDisponibilidad(cliente(), 'r1', {
+        fecha: '2026-12-15',
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'La fecha debe estar dentro de los próximos 30 días.',
+    });
+    await expect(
+      servicio.consultarDisponibilidad(cliente(), 'r1', { servicioId: 's2' }),
+    ).rejects.toMatchObject({
+      status: 404,
+      message: 'Servicio no encontrado o no está disponible.',
+    });
+  });
+
+  it('responde 401 sin token y 400 con un id inválido', async () => {
+    const { servicio } = prepararConfirmada();
+    await expect(
+      servicio.consultarDisponibilidad(undefined, 'r1', {}),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(
+      servicio.consultarDisponibilidad(cliente(), 'a/b', {}),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'La reserva no es válida.',
+    });
   });
 });

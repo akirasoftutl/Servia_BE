@@ -19,13 +19,21 @@ import {
   ApiParam,
   ApiTags,
   ApiUnauthorizedResponse,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { SoloCliente, UsuarioActual } from '../comun/auth/decoradores.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
+import {
+  DiaDisponibilidadDto,
+  HoraDisponibilidadDto,
+} from '../negocios/dto/respuesta-disponibilidad.dto.js';
 import { CrearReservaDto } from './dto/crear-reserva.dto.js';
+import { DisponibilidadReprogramacionQueryDto } from './dto/disponibilidad-reprogramacion-query.dto.js';
 import { ListarReservasClienteDto } from './dto/listar-reservas-cliente.dto.js';
+import { ReprogramarReservaDto } from './dto/reprogramar-reserva.dto.js';
 import { RespuestaCancelacionClienteDto } from './dto/respuesta-cancelacion-cliente.dto.js';
 import { RespuestaDetalleReservaClienteDto } from './dto/respuesta-detalle-reserva-cliente.dto.js';
+import { RespuestaReprogramacionDto } from './dto/respuesta-reprogramacion.dto.js';
 import { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
 import { RespuestaReservasClienteDto } from './dto/respuesta-reserva-cliente.dto.js';
 import { ReservasClienteService } from './reservas-cliente.service.js';
@@ -70,7 +78,7 @@ export class ReservasClienteController {
   @ApiOperation({
     summary: 'Ver el detalle de una reserva propia (MVP-20)',
     description:
-      'Solo permite consultar reservas del cliente del token (RN-45). Devuelve la copia guardada del servicio, fechas en UTC y datos de contacto del negocio; si el negocio ya no existe, sus textos vienen vacíos. Una Pendiente vencida se devuelve como rechazada_vencimiento (RN-58, D5). El motivo solo se muestra para Rechazada o Cancelada por el negocio; en cualquier otro caso es null.',
+      'Solo permite consultar reservas del cliente del token (RN-45). Devuelve la copia guardada del servicio, fechas en UTC y datos de contacto del negocio; si el negocio ya no existe, sus textos vienen vacíos. Una Pendiente vencida se devuelve como rechazada_vencimiento (RN-58, D5). El motivo solo se muestra para Rechazada o Cancelada por el negocio; en cualquier otro caso es null. Además informa reprogramable, reprogramableHasta y motivoNoReprogramable (HU-C74), con la misma regla (T18) que aplica PATCH /reservas/mias/:id/reprogramar: Pendiente no vencida antes de la cita o Confirmada hasta 24 horas antes de la cita.',
   })
   @ApiParam({ name: 'id', description: 'Id de la reserva, sin diagonales.' })
   @ApiOkResponse({
@@ -90,6 +98,55 @@ export class ReservasClienteController {
     @Param('id') id: string,
   ): Promise<RespuestaDetalleReservaClienteDto> {
     return this.reservasClienteService.obtenerDetalle(usuario, id);
+  }
+
+  @Get('mias/:id/disponibilidad')
+  @SoloCliente()
+  @ApiOperation({
+    summary: 'Disponibilidad para reprogramar una reserva propia (HU-C72)',
+    description:
+      'Solo para el dueño de la reserva (RN-45; 404 si es ajena o inexistente). Devuelve la misma forma que la disponibilidad pública del negocio: sin `fecha`, los próximos 30 días como { fecha, disponible }; con `fecha` (AAAA-MM-DD), los inicios de ese día cada 30 minutos como { hora, disponible }. No cuenta la propia reserva como ocupada, para que se pueda ver el horario al que se quiere mover. `servicioId` es opcional: por omisión se usa el servicio guardado en la reserva y siempre debe ser un servicio activo del mismo negocio (RN-16, RN-21). La ruta pública no cambia.',
+  })
+  @ApiParam({ name: 'id', description: 'Id de la reserva, sin diagonales.' })
+  @ApiOkResponse({
+    description:
+      'Disponibilidad obtenida. La forma depende de si se envió `fecha`: lista de días o lista de horas.',
+    schema: {
+      oneOf: [
+        {
+          type: 'array',
+          items: { $ref: getSchemaPath(DiaDisponibilidadDto) },
+        },
+        {
+          type: 'array',
+          items: { $ref: getSchemaPath(HoraDisponibilidadDto) },
+        },
+      ],
+    },
+  })
+  @ApiBadRequestResponse({
+    description: '400: La reserva o la fecha no son válidas.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo cliente (RN-09).',
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: La reserva no existe o es de otro cliente (RN-45), o el servicio no existe o está inactivo (RN-16, RN-21).',
+  })
+  async consultarDisponibilidad(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+    @Query() query: DisponibilidadReprogramacionQueryDto,
+  ): Promise<DiaDisponibilidadDto[] | HoraDisponibilidadDto[]> {
+    return this.reservasClienteService.consultarDisponibilidad(
+      usuario,
+      id,
+      query,
+    );
   }
 
   @Patch('mias/:id/cancelar')
@@ -123,6 +180,44 @@ export class ReservasClienteController {
     @Param('id') id: string,
   ): Promise<RespuestaCancelacionClienteDto> {
     return this.reservasClienteService.cancelar(usuario, id);
+  }
+
+  @Patch('mias/:id/reprogramar')
+  @SoloCliente()
+  @ApiOperation({
+    summary: 'Reprogramar una reserva propia (HU-C71 a HU-C73)',
+    description:
+      'Mueve una reserva del cliente del token a otra fecha/hora (y, opcionalmente, a otro servicio activo del mismo negocio) en vez de cancelarla y pedir otra. El cliente y el negocio salen de la reserva guardada, nunca del cuerpo (RN-03, RN-35, RN-45, RN-46). Regla T18 (confirmada por el PO): se puede cambiar una reserva Pendiente no vencida antes de la cita o una Confirmada hasta 24 horas antes de la cita (borde incluido); Cancelada, Rechazada, vencida, Completada o con la cita ya empezada responden 409. Si la petición no cambia fecha, hora ni servicio responde 400. La reserva queda Pendiente (una Confirmada vuelve a Pendiente) y su horario anterior se libera (D2, RN-41). Relee la reserva y vuelve a comprobar la disponibilidad dentro de una transacción de Firestore (RN-31, RN-40): horario, bloqueos y traslapes, sin contar la propia reserva para permitir moverla 30 minutos. Guarda nueva copia del servicio si cambió (MVP-09, D6), inicio, fin, estado pendiente, venceEn (una Confirmada que pasa a Pendiente: min(ahora + 2 h, nuevo inicio); una Pendiente conserva su venceEn original, acotado al nuevo inicio, y nunca se alarga; D5, RN-57, confirmado por el PO), actualizadaEn y reprogramadaEn; no toca motivo, canceladaPor ni folio. Después avisa al negocio (HU-N69) sin que un fallo del aviso cambie la respuesta.',
+  })
+  @ApiParam({ name: 'id', description: 'Id de la reserva, sin diagonales.' })
+  @ApiOkResponse({
+    description: 'Reserva reprogramada; vuelve a estar pendiente de respuesta.',
+    type: RespuestaReprogramacionDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Datos inválidos, inicio en el pasado o fuera de los próximos 30 días, o inicio y servicio sin cambios.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta autenticada no es de tipo cliente (RN-09).',
+  })
+  @ApiNotFoundResponse({
+    description:
+      '404: La reserva no existe o es de otro cliente (RN-45, devuelve "La reserva no existe."), o el servicio no existe, está inactivo o es de otro negocio (RN-16, RN-21).',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: La regla de reprogramación no lo permite por estado o tiempo, o el nuevo horario ya no está libre.',
+  })
+  async reprogramar(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('id') id: string,
+    @Body() dto: ReprogramarReservaDto,
+  ): Promise<RespuestaReprogramacionDto> {
+    return this.reservasClienteService.reprogramar(usuario, id, dto);
   }
 
   @Post()

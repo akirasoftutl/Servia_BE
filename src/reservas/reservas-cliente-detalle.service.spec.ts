@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FirestoreEnMemoria } from '../../test/firestore-en-memoria.js';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import type { NotificacionesService } from '../notificaciones/notificaciones.service.js';
 import { ReservasClienteService } from './reservas-cliente.service.js';
 
 const AHORA = new Date('2026-11-09T15:00:00.000Z');
@@ -52,9 +53,13 @@ function preparar(cambios: Record<string, unknown> = {}) {
     duracionMin: 90,
   });
   const firebase = { firestore: () => db } as unknown as FirebaseService;
+  const notificaciones = {
+    avisarReservaReprogramada: vi.fn().mockResolvedValue(undefined),
+  } as unknown as NotificacionesService;
   const servicio = new ReservasClienteService(
     firebase,
     new DisponibilidadService(firebase),
+    notificaciones,
   );
   return { db, servicio };
 }
@@ -95,6 +100,9 @@ describe('ReservasClienteService.obtenerDetalle (MVP-20)', () => {
         motivo: null,
         cancelable: true,
         cancelableHasta: INICIO.toISOString(),
+        reprogramable: true,
+        reprogramableHasta: INICIO.toISOString(),
+        motivoNoReprogramable: null,
       });
       expect(db.lecturas).toEqual(['reservas/r1', 'negocios/n1']);
     },
@@ -299,6 +307,156 @@ describe('ReservasClienteService.obtenerDetalle: cancelable (MVP-21 C6)', () => 
         );
       } else {
         await expect(cancelacion).rejects.toMatchObject({ status: 409 });
+      }
+    },
+  );
+});
+
+describe('ReservasClienteService.obtenerDetalle: reprogramable (HU-C74)', () => {
+  const hora = 3600000;
+  const objetivo = '2026-11-11T10:00:00-06:00';
+
+  function prepararParaReprogramar(cambios: Record<string, unknown> = {}) {
+    const contexto = preparar(cambios);
+    contexto.db.sembrar('negocios/n1', {
+      nombre: 'Salón',
+      visible: true,
+      activo: true,
+      aceptaReservas: true,
+      zonaHoraria: 'America/Mexico_City',
+    });
+    contexto.db.sembrar('negocios/n1/servicios/s1', {
+      nombre: 'Corte',
+      precio: 150,
+      duracionMin: 60,
+      activo: true,
+    });
+    const dia = { abre: '09:00', cierra: '18:00' };
+    contexto.db.sembrar('negocios/n1/horario/semana', {
+      lunes: dia,
+      martes: dia,
+      miercoles: dia,
+      jueves: dia,
+      viernes: dia,
+      sabado: null,
+      domingo: null,
+    });
+    return contexto;
+  }
+
+  const casos: Array<{
+    nombre: string;
+    cambios: Record<string, unknown>;
+    ahora?: Date;
+    reprogramable: boolean;
+    hasta: string | null;
+    motivo: string | null;
+  }> = [
+    {
+      nombre: 'Confirmada con más de 24 h',
+      cambios: { estado: 'confirmada' },
+      reprogramable: true,
+      hasta: new Date(INICIO.getTime() - 24 * hora).toISOString(),
+      motivo: null,
+    },
+    {
+      nombre: 'Confirmada a 24 h exactas',
+      cambios: {
+        estado: 'confirmada',
+        inicio: new Date(AHORA.getTime() + 24 * hora),
+      },
+      reprogramable: true,
+      hasta: AHORA.toISOString(),
+      motivo: null,
+    },
+    {
+      nombre: 'Confirmada a 24 h menos 1 ms',
+      cambios: {
+        estado: 'confirmada',
+        inicio: new Date(AHORA.getTime() + 24 * hora - 1),
+      },
+      reprogramable: false,
+      hasta: new Date(AHORA.getTime() - 1).toISOString(),
+      motivo:
+        'Solo puedes cambiar una reserva confirmada hasta 24 horas antes de la cita.',
+    },
+    {
+      nombre: 'Confirmada con la cita ya pasada',
+      cambios: {
+        estado: 'confirmada',
+        inicio: new Date(AHORA.getTime() - hora),
+      },
+      reprogramable: false,
+      hasta: new Date(AHORA.getTime() - 25 * hora).toISOString(),
+      motivo: 'La cita ya pasó; esta reserva ya no se puede cambiar.',
+    },
+    {
+      nombre: 'Pendiente no vencida',
+      cambios: {},
+      reprogramable: true,
+      hasta: INICIO.toISOString(),
+      motivo: null,
+    },
+    {
+      nombre: 'Pendiente con menos de 24 h para la cita',
+      cambios: { inicio: new Date(AHORA.getTime() + 3 * hora) },
+      reprogramable: true,
+      hasta: new Date(AHORA.getTime() + 3 * hora).toISOString(),
+      motivo: null,
+    },
+    {
+      nombre: 'Pendiente vencida',
+      cambios: { venceEn: AHORA },
+      reprogramable: false,
+      hasta: null,
+      motivo:
+        'Esta solicitud venció sin respuesta del negocio y ya no se puede cambiar.',
+    },
+    {
+      nombre: 'Pendiente con la cita ya pasada',
+      cambios: { inicio: new Date(AHORA.getTime() - hora) },
+      reprogramable: false,
+      hasta: new Date(AHORA.getTime() - hora).toISOString(),
+      motivo: 'La cita ya pasó; esta reserva ya no se puede cambiar.',
+    },
+    {
+      nombre: 'Cancelada',
+      cambios: { estado: 'cancelada' },
+      reprogramable: false,
+      hasta: null,
+      motivo: 'Esta reserva ya no se puede cambiar porque está cancelada.',
+    },
+    {
+      nombre: 'Completada',
+      cambios: { estado: 'completada' },
+      reprogramable: false,
+      hasta: null,
+      motivo: 'Esta reserva ya no se puede cambiar porque está completada.',
+    },
+  ];
+
+  it.each(casos)(
+    'el detalle y el PATCH coinciden: $nombre',
+    async ({ cambios, ahora, reprogramable, hasta, motivo }) => {
+      vi.setSystemTime(ahora ?? AHORA);
+      const { servicio } = prepararParaReprogramar(cambios);
+      const detalle = await servicio.obtenerDetalle(CLIENTE, 'r1');
+      expect(detalle.reprogramable).toBe(reprogramable);
+      expect(detalle.reprogramableHasta).toBe(hasta);
+      expect(detalle.motivoNoReprogramable).toBe(motivo);
+      const reprogramacion = servicio.reprogramar(CLIENTE, 'r1', {
+        inicio: objetivo,
+      });
+      if (reprogramable) {
+        await expect(reprogramacion).resolves.toHaveProperty(
+          'estado',
+          'pendiente',
+        );
+      } else {
+        await expect(reprogramacion).rejects.toMatchObject({
+          status: 409,
+          message: motivo,
+        });
       }
     },
   );

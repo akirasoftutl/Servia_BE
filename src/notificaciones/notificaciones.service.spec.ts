@@ -138,12 +138,14 @@ describe('NotificacionesService.registrarToken (MVP-28)', () => {
       plataforma: 'web',
     });
 
-    expect(db.almacen.get(`usuarios/u1/tokens/${hash('tok-1')}`)).toMatchObject({
-      plataforma: 'web',
-      activo: true,
-      creadoEn: antiguo,
-      actualizadoEn: AHORA,
-    });
+    expect(db.almacen.get(`usuarios/u1/tokens/${hash('tok-1')}`)).toMatchObject(
+      {
+        plataforma: 'web',
+        activo: true,
+        creadoEn: antiguo,
+        actualizadoEn: AHORA,
+      },
+    );
   });
 
   it('exige el usuario del token de sesión', async () => {
@@ -567,9 +569,9 @@ describe('NotificacionesService.marcarLeida (MVP-28)', () => {
 
   it('exige el usuario del token de sesión', async () => {
     const { servicio } = preparar();
-    await expect(
-      servicio.marcarLeida(undefined, 'n1'),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(servicio.marcarLeida(undefined, 'n1')).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
   });
 
   it.each([
@@ -769,6 +771,121 @@ describe('NotificacionesService avisos al negocio (MVP-29)', () => {
       titulo: 'Reserva cancelada por el cliente',
       cuerpo:
         'Juan Pérez canceló su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00. El horario quedó libre.',
+    });
+  });
+
+  it('avisa solo al negocio con las fechas anterior y nueva al reprogramar (HU-N69)', async () => {
+    const { db, servicio } = preparar();
+    db.sembrar('negocios/n1', { zonaHoraria: 'America/Mexico_City' });
+    db.sembrar('usuarios/c1', { nombre: 'Juan Pérez' });
+
+    await servicio.avisarReservaReprogramada({
+      negocioId: 'n1',
+      clienteUid: 'c1',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicioAnterior: new Date('2026-11-10T16:00:00.000Z'),
+      inicioNuevo: new Date('2026-11-11T16:00:00.000Z'),
+    });
+
+    const avisos = db.documentos('notificaciones');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].datos).toMatchObject({
+      uid: 'n1',
+      tipo: 'RESERVA_REPROGRAMADA',
+      reservaId: 'r1',
+      titulo: 'Reserva reprogramada',
+      cuerpo:
+        'Juan Pérez cambió su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00 al 11/11/2026 a las 10:00. La solicitud espera tu respuesta.',
+    });
+  });
+
+  describe('push de RESERVA_REPROGRAMADA y la preferencia nuevaSolicitud (D9, T15)', () => {
+    const reprogramada = {
+      negocioId: 'n1',
+      clienteUid: 'c1',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicioAnterior: new Date('2026-11-10T16:00:00.000Z'),
+      inicioNuevo: new Date('2026-11-11T16:00:00.000Z'),
+    };
+    function negocioConToken() {
+      const contexto = preparar();
+      contexto.db.sembrar('negocios/n1', {
+        zonaHoraria: 'America/Mexico_City',
+      });
+      contexto.db.sembrar('usuarios/n1/tokens/t1', {
+        token: 'fcm-web',
+        activo: true,
+        plataforma: 'web',
+      });
+      return contexto;
+    }
+
+    it('con nuevaSolicitud apagada crea la bandeja pero no manda push', async () => {
+      const { db, servicio, sendEachForMulticast } = negocioConToken();
+      db.sembrar('usuarios/n1/preferencias/notificaciones', {
+        nuevaSolicitud: false,
+        reservaCancelada: true,
+      });
+
+      await servicio.avisarReservaReprogramada(reprogramada);
+
+      expect(db.documentos('notificaciones')).toHaveLength(1);
+      expect(db.documentos('notificaciones')[0].datos).toMatchObject({
+        uid: 'n1',
+        tipo: 'RESERVA_REPROGRAMADA',
+      });
+      expect(sendEachForMulticast).not.toHaveBeenCalled();
+    });
+
+    it('con nuevaSolicitud activa (o sin preferencia) crea la bandeja y manda push', async () => {
+      const { db, servicio, sendEachForMulticast } = negocioConToken();
+      await servicio.avisarReservaReprogramada(reprogramada);
+      db.sembrar('usuarios/n1/preferencias/notificaciones', {
+        nuevaSolicitud: true,
+        reservaCancelada: false,
+      });
+      await servicio.avisarReservaReprogramada(reprogramada);
+
+      expect(db.documentos('notificaciones')).toHaveLength(2);
+      expect(sendEachForMulticast).toHaveBeenCalledTimes(2);
+    });
+
+    it('reservaCancelada apagada no afecta al push de reprogramación', async () => {
+      const { db, servicio, sendEachForMulticast } = negocioConToken();
+      db.sembrar('usuarios/n1/preferencias/notificaciones', {
+        nuevaSolicitud: true,
+        reservaCancelada: false,
+      });
+      await servicio.avisarReservaReprogramada(reprogramada);
+      expect(sendEachForMulticast).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('usa un nombre genérico si no encuentra al cliente y el aviso no se pierde', async () => {
+    const { db, servicio } = preparar();
+    db.sembrar('negocios/n1', { zonaHoraria: 'America/Mexico_City' });
+
+    await servicio.avisarReservaReprogramada({
+      negocioId: 'n1',
+      clienteUid: 'c-desconocido',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicioAnterior: new Date('2026-11-10T16:00:00.000Z'),
+      inicioNuevo: new Date('2026-11-11T16:00:00.000Z'),
+    });
+
+    const avisos = db.documentos('notificaciones');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].datos).toMatchObject({
+      uid: 'n1',
+      tipo: 'RESERVA_REPROGRAMADA',
+      cuerpo:
+        'Un cliente cambió su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00 al 11/11/2026 a las 10:00. La solicitud espera tu respuesta.',
     });
   });
 });

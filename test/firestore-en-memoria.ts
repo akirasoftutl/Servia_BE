@@ -90,6 +90,11 @@ export class FirestoreEnMemoria {
     return new Consulta(this, '', [], undefined, nombre);
   }
 
+  /** Como `Firestore.getAll`: devuelve los documentos en el orden de las referencias. */
+  async getAll(...refs: Documento[]) {
+    return Promise.all(refs.map((ref) => ref.get()));
+  }
+
   batch() {
     const operaciones: Array<() => void> = [];
     const lote = {
@@ -463,6 +468,14 @@ class Documento {
       throw new Error(`El documento ${this.path} no existe.`);
     }
     this.db.escribir(this.path, aplicarCambios(actual, datos));
+  }
+
+  /** Idempotente, como en Firestore: borrar lo que no existe no falla. */
+  async delete(): Promise<void> {
+    await ceder();
+    if (this.db.almacen.delete(this.path)) {
+      this.db.versiones.set(this.path, this.db.version(this.path) + 1);
+    }
   }
 
   async create(datos: Datos): Promise<void> {

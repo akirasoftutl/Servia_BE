@@ -9,14 +9,15 @@ import {
   MaxLength,
 } from 'class-validator';
 
-const recortar = ({ value }: { value: unknown }) =>
+/** Compartido con ReprogramarReservaDto para que las validaciones no diverjan. */
+export const recortar = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 // Un id de documento de Firestore no puede llevar `/`.
-const ID_DOCUMENTO = /^[^/]+$/;
+export const ID_DOCUMENTO = /^[^/]+$/;
 
 // Fecha y hora con zona explícita (Z o ±HH:mm) para que no sea ambigua.
-const FECHA_HORA_CON_ZONA =
+export const FECHA_HORA_CON_ZONA =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 /** Solicitud de reserva del cliente (MVP-18). */

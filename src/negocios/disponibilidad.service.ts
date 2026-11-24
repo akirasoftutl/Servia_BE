@@ -77,6 +77,8 @@ export class DisponibilidadService {
     negocioId: string,
     servicioId: string,
     fecha?: string,
+    /** Reserva que se está moviendo: no se cuenta como ocupada (HU-C72). */
+    excluirReservaId?: string,
   ): Promise<DiaDisponibilidadDto[] | HoraDisponibilidadDto[]> {
     const db = this.firebase.firestore();
 
@@ -155,6 +157,7 @@ export class DisponibilidadService {
           diaSiguienteIso(fechaSolicitada),
           zonaHoraria,
           ahora,
+          excluirReservaId,
         ),
         this.obtenerBloqueosActivos(db, negocioId),
       ]);
@@ -178,6 +181,7 @@ export class DisponibilidadService {
         diaSiguienteIso(ultimoDia),
         zonaHoraria,
         ahora,
+        excluirReservaId,
       ),
       this.obtenerBloqueosActivos(db, negocioId),
     ]);
@@ -316,6 +320,9 @@ export class DisponibilidadService {
    *   servicio no existe o está inactivo.
    * - 400 si `inicio` ya pasó o cae fuera de los próximos 30 días.
    * - 409 si el negocio pausó las reservas o el horario no está libre.
+   *
+   * `excluirReservaId` permite mover una reserva sin que su propio intervalo
+   * choque con el nuevo horario (HU-C71/HU-C72).
    */
   async comprobarInicioEnTransaccion(
     tx: Transaction,
@@ -324,6 +331,7 @@ export class DisponibilidadService {
     servicioId: string,
     inicio: Date,
     ahora: Date,
+    excluirReservaId?: string,
   ): Promise<InicioComprobado> {
     const negocioRef = db.collection('negocios').doc(negocioId);
     const negocioDoc = await tx.get(negocioRef);
@@ -390,7 +398,9 @@ export class DisponibilidadService {
             zonaHoraria,
           ),
         )
-      ).docs.map((doc) => doc.data()),
+      )
+        .docs.filter((doc) => doc.id !== excluirReservaId)
+        .map((doc) => doc.data()),
       ahora,
     );
 
@@ -492,7 +502,8 @@ eservaId) para no colisionar consigo misma.
   /**
    * Obtiene las reservas pendientes y confirmadas que empiezan dentro del
    * rango consultado. El filtro por estado se hace en memoria para no requerir
-   * un índice compuesto adicional.
+   * un índice compuesto adicional. `excluirReservaId` deja fuera la reserva
+   * que se está reprogramando (HU-C72).
    */
   private async obtenerReservasOcupadas(
     db: Firestore,
@@ -501,6 +512,7 @@ eservaId) para no colisionar consigo misma.
     hastaFechaExclusiva: string,
     zonaHoraria: string,
     ahora: Date,
+    excluirReservaId?: string,
   ): Promise<IntervaloUtc[]> {
     const snapshot = await this.consultaReservasDelRango(
       db,
@@ -510,7 +522,9 @@ eservaId) para no colisionar consigo misma.
       zonaHoraria,
     ).get();
     return intervalosReservasOcupadas(
-      snapshot.docs.map((doc) => doc.data()),
+      snapshot.docs
+        .filter((doc) => doc.id !== excluirReservaId)
+        .map((doc) => doc.data()),
       ahora,
     );
   }

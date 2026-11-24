@@ -33,7 +33,8 @@ La API (`Servia_BE`) es la única pieza autorizada para escribir en Firestore. L
 
 ```text
 usuarios/{uid}
-    └── tokens/{token}
+    ├── tokens/{token}
+    └── favoritos/{negocioId}
 
 categorias/{id}
 
@@ -128,6 +129,38 @@ La API utiliza estos documentos para enviar notificaciones push mediante Firebas
 - Los tokens que FCM rechaza como no registrados o inválidos también se marcan con `activo: false`.
 - El push usa `notification { title, body }` para que Android lo muestre con la app cerrada y `data { tipo, reservaId, notificacionId }` para que la app navegue al detalle.
 - En los tokens de plataforma `web`, el push del negocio incluye además `webpush.notification.icon: "/pwa-192x192.png"` (MVP-29). Los tokens nativos ignoran esa configuración.
+
+---
+
+## 5.1 `usuarios/{uid}/favoritos/{negocioId}`
+
+Negocios que un cliente guardó como favoritos (HU-C81 a C83, T17, Servia_BE#111). Solo existe en cuentas de cliente. Los favoritos de **servicios** (HU-C84) son otra issue y no están en este modelo todavía.
+
+El ID del documento es el **id del negocio**: así un negocio no se puede guardar dos veces. El `uid` del dueño de la subcolección sale siempre del token de la sesión, nunca del cuerpo ni de la ruta, y cada cliente solo lee y escribe los suyos (RN-46).
+
+### Campos
+
+| Campo | Tipo | Requerido | Descripción |
+|---|---|---:|---|
+| `negocioId` | string | Sí | Id del negocio (igual al ID del documento). |
+| `creadoEn` | timestamp | Sí | Cuándo se guardó. Define el orden de la lista (más reciente primero). |
+
+```json
+{
+  "negocioId": "uidDelNegocio",
+  "creadoEn": "Timestamp"
+}
+```
+
+### Reglas
+
+- `PUT /favoritos/negocios/{negocioId}` crea el documento en una **transacción** que lee el negocio, el favorito y los favoritos guardados. Repetirlo no escribe: no duplica ni cambia `creadoEn`.
+- Solo se puede guardar un negocio que existe y es visible (`visible == true` y `activo != false`; RN-08, RN-10, RN-11, T10). Si no, 404 «Negocio no encontrado o no está disponible.» y no se escribe nada. Un id inválido (vacío, con `/`, `.`, `..` o de la forma `__x__`) también da 404 sin tocar Firestore.
+- **Tope técnico: 100 favoritos por cliente** (constante `MAX_FAVORITOS_NEGOCIOS` en `src/favoritos/favoritos.constantes.ts`, único lugar donde vive el número). **Es una propuesta de la issue, por confirmar con el PO** (T17). Con el tope alcanzado, guardar uno nuevo responde 409 sin escribir; repetir uno ya guardado sigue dando 204. La transacción evita que altas simultáneas lo superen.
+- `GET /favoritos/negocios` lee los favoritos (`orderBy creadoEn DESC`, máximo el tope) y los negocios con un solo `getAll`. Devuelve `id`, `nombre`, `categoriaId`, `fotos` y `aceptaReservas` (la misma forma que `NegocioPublicoDto`; ningún dato privado del negocio) y **omite** los negocios que ya no existen o no son visibles. No borra esos favoritos: si el negocio vuelve a ser visible, reaparece.
+- `DELETE /favoritos/negocios/{negocioId}` borra el favorito propio y responde 204 siempre, aunque no existiera o el negocio ya no sea visible.
+- Sin índice compuesto nuevo: la consulta ordena por un solo campo dentro de la subcolección. Firestore administra ese índice simple. El emulador no valida índices.
+- `firestore.rules` no lista esta subcolección, así que las apps no pueden leerla ni escribirla directamente; solo la API (T3).
 
 ---
 
@@ -531,6 +564,7 @@ Es la colección central del flujo de reservas.
 | `venceEn` | timestamp | Sí | Momento máximo en que una reserva pendiente puede ser aceptada. |
 | `creadaEn` | timestamp | Sí | Fecha de creación. |
 | `actualizadaEn` | timestamp | Sí | Última actualización. |
+| `reprogramadaEn` | timestamp | No | Última reprogramación hecha por el cliente (HU-C71 a HU-C73). No se escribe al crear ni al cancelar. |
 | `canceladaPor` | string | No | `cliente` o `negocio`, cuando aplique. |
 | `canceladaEn` | timestamp | No | Fecha de cancelación. |
 
@@ -557,11 +591,12 @@ pendiente
     └── cancelada               el cliente la retira antes de la cita (D4)
 
 confirmada
+    ├── pendiente               el cliente reprograma fecha/hora o servicio hasta 24 h antes de la cita (HU-C71 a HU-C73, T18)
     ├── completada              el negocio la marca después de la hora de inicio (MVP-27)
     └── cancelada               el cliente hasta 24 h antes; el negocio antes de la cita, con motivo (D4, RN-50)
 ```
 
-Una reserva `rechazada`, `rechazada_vencimiento`, `cancelada` o `completada` no vuelve a `pendiente` ni a `confirmada`, y una `completada` no se modifica (RN-52 a RN-54, RN-59).
+Una reserva `rechazada`, `rechazada_vencimiento`, `cancelada` o `completada` no vuelve a `pendiente` ni a `confirmada`, y una `completada` no se modifica (RN-52 a RN-54, RN-59). La única vuelta a `pendiente` es la reprogramación de una `confirmada` por el cliente (decisión T18, confirmada por el PO el 22/11/2026): se permite hasta 24 horas antes de la cita, libera el horario anterior y el negocio debe volver a responder (HU-N69). Una `pendiente` no vencida también se puede reprogramar antes de la cita y sigue `pendiente`; una vencida, rechazada, cancelada, completada o con la cita ya empezada no. El detalle expone `reprogramable`, `reprogramableHasta` y `motivoNoReprogramable` con la misma regla (HU-C74).
 
 ### Vencimiento
 
@@ -570,6 +605,15 @@ Para una nueva reserva:
 ```text
 venceEn = min(creadaEn + 2 horas, inicio)
 ```
+
+Al reprogramar (D5, RN-57; confirmada por el PO, 22-24/11/2026), el plazo depende del estado de partida:
+
+```text
+Confirmada -> Pendiente:  venceEn = min(reprogramadaEn + 2 horas, nuevo inicio)
+Pendiente  -> Pendiente:  venceEn = min(venceEn original, nuevo inicio)
+```
+
+Una Confirmada que vuelve a Pendiente es una solicitud nueva para el negocio y recibe el plazo completo. Una Pendiente conserva su plazo: reprogramarla nunca lo alarga, solo lo acota al nuevo inicio. Una Pendiente vencida no se puede reprogramar, así que `venceEn` nunca queda en el pasado.
 
 Por lo tanto, una solicitud que se crea para una cita muy cercana puede vencer antes de las dos horas.
 
@@ -630,10 +674,11 @@ Representa una notificación asociada a un usuario.
 | `RESERVA_CANCELADA_NEGOCIO` | Cliente | El negocio canceló; el cuerpo lleva el motivo (MVP-26, MVP-28) |
 | `NUEVA_SOLICITUD` | Negocio | Llegó una solicitud nueva (MVP-29) |
 | `RESERVA_CANCELADA_CLIENTE` | Negocio | El cliente retiró o canceló una reserva (MVP-21, MVP-29) |
+| `RESERVA_REPROGRAMADA` | Negocio | El cliente cambió la fecha, la hora o el servicio de una reserva (HU-N69, T18) |
 
 Para un negocio, `uid` es el `uid` del dueño, que también es el ID del negocio.
 
-Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea o cancela igual y el aviso sigue disponible en `GET /notificaciones`. Cada negocio solo recibe los avisos de sus propias reservas (RN-46).
+Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. Con la reprogramación se agrega `RESERVA_REPROGRAMADA`: el cuerpo lleva folio, nombre del cliente, servicio, fecha y hora anteriores y nuevas en la zona del negocio y advierte que la solicitud espera su respuesta. Todos llevan `reservaId` para que el push abra el detalle en el panel. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea, cancela o mueve igual y el aviso sigue disponible en `GET /notificaciones`. El push de `RESERVA_REPROGRAMADA` respeta la preferencia `nuevaSolicitud` del negocio (T15); la bandeja se crea siempre (D9). Cada negocio solo recibe los avisos de sus propias reservas (RN-46).
 
 La API crea las notificaciones y envía el push correspondiente mediante FCM.
 
@@ -645,6 +690,7 @@ La API crea las notificaciones y envía el push correspondiente mediante FCM.
 usuarios
    │
    ├── 1:N tokens
+   ├── 1:N favoritos (solo clientes; el ID es el negocioId)
    │
    └── 1:1 con negocio: el ID del negocio es el uid del dueño
 
@@ -770,6 +816,16 @@ orderBy creadaEn DESC
 
 Los no leídos se cuentan con `uid == <uid>` y `leida == false`.
 
+### 14.7 Favoritos de un cliente
+
+```text
+usuarios/{uid}/favoritos
+orderBy creadoEn DESC
+limit 100        (MAX_FAVORITOS_NEGOCIOS, por confirmar con el PO)
+```
+
+Después se leen los negocios con `getAll` y se descartan los no visibles. No requiere índice compuesto.
+
 ---
 
 ## 15. Índices
@@ -874,7 +930,7 @@ Para mantener el modelo simple durante el MVP:
 3. Un negocio maneja una capacidad de atención a la vez; por ello no se permiten reservas traslapadas.
 4. La reserva requiere aprobación del negocio.
 5. Una reserva pendiente vence en un máximo de dos horas, o a la hora de la cita si llega antes (D5).
-6. En el MVP una reserva no se edita: solo cambia de estado según el ciclo de vida de la sección 11.
+6. En el MVP una reserva no se edita: solo cambia de estado según el ciclo de vida de la sección 11. Fuera del MVP, la decisión T18 (confirmada por el PO el 22/11/2026) permite al cliente reprogramarla (HU-C71 a HU-C74): una Pendiente no vencida antes de la cita o una Confirmada hasta 24 horas antes; vuelve a Pendiente.
 7. Los pagos no forman parte de este modelo base mientras no sean incluidos en el alcance del MVP.
 8. Firestore no se utiliza como buscador de texto completo.
 

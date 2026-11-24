@@ -127,6 +127,9 @@ describe('GET /reservas/mias/:id por HTTP (MVP-20)', () => {
         motivo: null,
         cancelable: true,
         cancelableHasta: INICIO.toISOString(),
+        reprogramable: true,
+        reprogramableHasta: INICIO.toISOString(),
+        motivoNoReprogramable: null,
       });
       expect(db.lecturas).toEqual(['reservas/r1', 'negocios/n1']);
     },
@@ -258,6 +261,9 @@ describe('GET /reservas/mias/:id por HTTP (MVP-20)', () => {
         'motivo',
         'cancelable',
         'cancelableHasta',
+        'reprogramable',
+        'reprogramableHasta',
+        'motivoNoReprogramable',
       ].sort(),
     );
     expect(esquema.required?.sort()).toEqual(
