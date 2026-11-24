@@ -318,5 +318,33 @@ describe('FotoPerfilService (HU-C11, T18)', () => {
       });
       expect(storage.eliminados).toEqual([]);
     });
+
+    const base = `${URL_SUPABASE}/storage/v1/object/public/${BUCKET}/`;
+
+    it.each([
+      ['..%2f', 'clientes/c1/..%2f..%2fnegocios%2fX%2fa.jpg'],
+      ['%2e%2e%2f', 'clientes/c1/%2e%2e%2f%2e%2e%2fnegocios%2fX%2fa.jpg'],
+      [
+        'doble codificación',
+        'clientes/c1/%252e%252e%252f%252e%252e%252fnegocios%252fX%252fa.jpg',
+      ],
+      ['barra invertida', 'clientes/c1/..%5cnegocios%5cX%5ca.jpg'],
+      ['segmento punto', 'clientes/c1/%2e%2fa.jpg'],
+      ['doble barra', 'clientes/c1/%2fa.jpg'],
+      ['carácter de control', 'clientes/c1/a%00.jpg'],
+    ])('no borra rutas con trucos de recorrido (%s)', async (_n, ruta) => {
+      const { servicio, storage } = crear();
+      await servicio.borrarArchivo('c1', { id: 'a', url: `${base}${ruta}` });
+      expect(storage.eliminados).toEqual([]);
+    });
+
+    it('sigue borrando una ruta válida con caracteres codificados', async () => {
+      const { servicio, storage } = crear();
+      await servicio.borrarArchivo('c1', {
+        id: 'a',
+        url: `${base}clientes/c1/foto%20uno.jpg`,
+      });
+      expect(storage.eliminados).toEqual(['clientes/c1/foto uno.jpg']);
+    });
   });
 });
