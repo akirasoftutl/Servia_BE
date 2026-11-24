@@ -152,7 +152,7 @@ describe('Clientes del negocio BE#90', () => {
     });
     expect(lecturas[0].campos).toEqual(['clienteUid', 'estado', 'inicio']);
     expect(getAll).toHaveBeenCalledWith('c1', {
-      fieldMask: ['nombre', 'telefono', 'correo'],
+      fieldMask: ['nombre', 'telefono', 'correo', 'eliminandoEn'],
     });
   });
   it('C1: Completadas se cuentan solo con ese estado (RN-51)', async () => {
