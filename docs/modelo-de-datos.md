@@ -733,9 +733,14 @@ Lista paginada (MVP-13), opcionalmente filtrada por categoría (MVP-14):
 ```text
 visible == true
 [categoriaId == <categoriaId>]
-orderBy nombre ASC
+orderBy nombre ASC, __name__ ASC
 limit <n>, startAfter <último de la página anterior>
 ```
+
+Con `orden=recientes` (HU-C21) la misma lista, la búsqueda y el filtro de categoría
+se ordenan por `creadoEn DESC, __name__ DESC`. El cursor es el id del último negocio
+y solo vale con el mismo `orden`; con `recientes` el negocio del cursor debe tener
+`creadoEn`. Firestore deja fuera de un `orderBy` a los documentos sin ese campo.
 
 Búsqueda por palabra, opcionalmente combinada con la categoría (MVP-14):
 
@@ -773,6 +778,8 @@ Los índices compuestos requeridos por estas consultas se mantienen en:
 firestore.indexes.json
 ```
 
+Los índices de `creadoEn DESC` (HU-C21) hay que desplegarlos con `firebase deploy --only firestore` antes de usar `orden=recientes` en un proyecto real: el emulador no valida índices y Firestore rechaza la consulta si faltan. El desempate por `__name__` usa el sentido del último campo, así que no se declara.
+
 Índices previstos:
 
 | Colección | Campos | Uso |
@@ -789,6 +796,10 @@ firestore.indexes.json
 | `negocios` | `visible ASC`, `categoriaId ASC`, `nombre ASC` | Lista filtrada por categoría |
 | `negocios` | `visible ASC`, `palabrasClave CONTAINS`, `nombre ASC` | Búsqueda por palabra |
 | `negocios` | `visible ASC`, `categoriaId ASC`, `palabrasClave CONTAINS`, `nombre ASC` | Búsqueda por palabra y categoría |
+| `negocios` | `visible ASC`, `creadoEn DESC` | Lista, más recientes primero (HU-C21) |
+| `negocios` | `visible ASC`, `categoriaId ASC`, `creadoEn DESC` | Lista filtrada por categoría, más recientes primero |
+| `negocios` | `visible ASC`, `palabrasClave CONTAINS`, `creadoEn DESC` | Búsqueda por palabra, más recientes primero |
+| `negocios` | `visible ASC`, `categoriaId ASC`, `palabrasClave CONTAINS`, `creadoEn DESC` | Búsqueda por palabra y categoría, más recientes primero |
 
 Para desplegar las reglas y los índices: `firebase deploy --only firestore` desde la raíz del repo (`firebase.json` apunta a los dos archivos).
 

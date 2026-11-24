@@ -22,7 +22,7 @@ export class NegociosPublicosController {
   @ApiOperation({
     summary: 'Buscar y filtrar negocios disponibles (MVP-13, MVP-14)',
     description:
-      'Consulta pública sin token (RN-01). Solo negocios visibles (RN-10, RN-11, T10), ordenados por nombre y luego por id según Firestore. Aceptan reservas si tienen horario y no las han pausado (RN-13, RN-14, RN-25). Busca por nombre del negocio o de sus servicios con q (2 a 50 caracteres, sin distinguir mayúsculas ni acentos); las palabras se combinan con Y lógico. q vacío lista todos. Permite filtrar por categoriaId activa. Use siguiente como cursor de la próxima página. La búsqueda revisa hasta 500 candidatos por petición: items puede estar vacío o corto con siguiente no nulo; continúe mientras siguiente no sea null.',
+      'Consulta pública sin token (RN-01). Solo negocios visibles (RN-10, RN-11, T10), con el parámetro orden opcional (HU-C21): nombre (por omisión) de la A a la Z, o recientes con los más nuevos primero; el desempate es por id. El cursor (siguiente) solo sirve con el mismo orden con el que se obtuvo, y con orden=recientes el negocio del cursor debe tener fecha de registro. Aceptan reservas si tienen horario y no las han pausado (RN-13, RN-14, RN-25). Busca por nombre del negocio o de sus servicios con q (2 a 50 caracteres, sin distinguir mayúsculas ni acentos); las palabras se combinan con Y lógico. q vacío lista todos. Permite filtrar por categoriaId activa. Use siguiente como cursor de la próxima página. La búsqueda revisa hasta 500 candidatos por petición: items puede estar vacío o corto con siguiente no nulo; continúe mientras siguiente no sea null.',
   })
   @ApiOkResponse({
     description:
@@ -31,7 +31,7 @@ export class NegociosPublicosController {
   })
   @ApiBadRequestResponse({
     description:
-      'MVP-14: q fuera de 2 a 50 caracteres o sin palabras tras normalizar; categoriaId inválida, inexistente o inactiva; límite inválido (entero de 1 a 50), cursor vacío o con diagonal, o negocio del cursor inexistente o no visible (RN-10, RN-11, T10).',
+      'MVP-14, HU-C21: orden distinto de nombre o recientes; q fuera de 2 a 50 caracteres o sin palabras tras normalizar; categoriaId inválida, inexistente o inactiva; límite inválido (entero de 1 a 50), cursor vacío o con diagonal, o negocio del cursor inexistente o no visible (RN-10, RN-11, T10).',
   })
   async listar(
     @Query() filtro: ListarNegociosDto,
