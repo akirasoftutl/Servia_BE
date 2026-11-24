@@ -34,7 +34,8 @@ La API (`Servia_BE`) es la única pieza autorizada para escribir en Firestore. L
 ```text
 usuarios/{uid}
     ├── tokens/{token}
-    └── favoritos/{negocioId}
+    ├── favoritos/{negocioId}
+    └── favoritosServicios/{negocioId}_{servicioId}
 
 categorias/{id}
 
@@ -134,7 +135,7 @@ La API utiliza estos documentos para enviar notificaciones push mediante Firebas
 
 ## 5.1 `usuarios/{uid}/favoritos/{negocioId}`
 
-Negocios que un cliente guardó como favoritos (HU-C81 a C83, T17, Servia_BE#111). Solo existe en cuentas de cliente. Los favoritos de **servicios** (HU-C84) son otra issue y no están en este modelo todavía.
+Negocios que un cliente guardó como favoritos (HU-C81 a C83, T17, Servia_BE#111). Solo existe en cuentas de cliente. Los favoritos de **servicios** (HU-C84) viven en otra subcolección: ver 5.2.
 
 El ID del documento es el **id del negocio**: así un negocio no se puede guardar dos veces. El `uid` del dueño de la subcolección sale siempre del token de la sesión, nunca del cuerpo ni de la ruta, y cada cliente solo lee y escribe los suyos (RN-46).
 
@@ -161,6 +162,41 @@ El ID del documento es el **id del negocio**: así un negocio no se puede guarda
 - `DELETE /favoritos/negocios/{negocioId}` borra el favorito propio y responde 204 siempre, aunque no existiera o el negocio ya no sea visible.
 - Sin índice compuesto nuevo: la consulta ordena por un solo campo dentro de la subcolección. Firestore administra ese índice simple. El emulador no valida índices.
 - `firestore.rules` no lista esta subcolección, así que las apps no pueden leerla ni escribirla directamente; solo la API (T3).
+
+---
+
+## 5.2 `usuarios/{uid}/favoritosServicios/{negocioId}_{servicioId}`
+
+Servicios que un cliente guardó como favoritos (HU-C84, T18, Servia_BE#122), sobre los favoritos de negocios (5.1). Solo existe en cuentas de cliente. Es una colección aparte de `favoritos`: los tres endpoints de negocios no cambian. El `uid` sale siempre del token y cada cliente solo lee y escribe los suyos (RN-46).
+
+El ID del documento es `{negocioId}_{servicioId}`: así un servicio no se puede guardar dos veces. Para que dos parejas distintas nunca den el mismo id, la API trata como inválido (404) un `negocioId` con `_` (los ids de negocio son uid de Firebase Auth y no lo llevan). Los dos ids viajan además como campos; la API lee de los campos, no del id.
+
+### Campos
+
+| Campo | Tipo | Requerido | Descripción |
+|---|---|---:|---|
+| `negocioId` | string | Sí | Id del negocio dueño del servicio. |
+| `servicioId` | string | Sí | Id del servicio (`negocios/{negocioId}/servicios/{servicioId}`). |
+| `creadoEn` | timestamp | Sí | Cuándo se guardó. Define el orden de la lista (más reciente primero). |
+
+```json
+{
+  "negocioId": "uidDelNegocio",
+  "servicioId": "idDelServicio",
+  "creadoEn": "Timestamp"
+}
+```
+
+### Reglas
+
+- `PUT /favoritos/servicios/{negocioId}/{servicioId}` crea el documento en una **transacción** que lee el negocio, el servicio, el favorito y los favoritos guardados. Repetirlo no escribe: no duplica ni cambia `creadoEn`.
+- Solo se puede guardar un servicio con `activo == true` de un negocio visible (`visible == true` y `activo != false`; RN-08, RN-10, RN-11, RN-16, RN-21, T10). Si no, 404 «Servicio no encontrado o no está disponible.» (el mismo criterio y mensaje de `obtenerDetalleServicioPublico`) y no se escribe nada. Un id inválido (vacío, con `/`, `.`, `..` o de la forma `__x__`) también da 404 sin tocar Firestore.
+- **Tope técnico: 100 servicios favoritos por cliente**, aparte del de negocios (constante `MAX_FAVORITOS_SERVICIOS` en `src/favoritos/favoritos.constantes.ts`, único lugar donde vive el número). **Es una propuesta de la issue, por confirmar con el PO** (T18). Con el tope alcanzado, guardar uno nuevo responde 409 «Llegaste al máximo de 100 servicios favoritos. Quita alguno para agregar otro.» sin escribir; repetir uno ya guardado sigue dando 204. La transacción evita que altas simultáneas lo superen.
+- `GET /favoritos/servicios` lee los favoritos (`orderBy creadoEn DESC`, máximo el tope) y, en **un solo `getAll`**, los negocios (sin repetir) y los servicios. Devuelve `servicioId`, `nombre`, `precio`, `duracionMin`, `negocioId`, `negocioNombre` y `aceptaReservas` del negocio (horario configurado y reservas sin pausa; la app lo necesita para abrir el detalle). Nunca devuelve datos privados del negocio ni la descripción del servicio. **Omite** los servicios que ya no existen o están inactivos y los de negocios que no existen o no son visibles. No borra esos favoritos: si vuelven a estar disponibles, reaparecen.
+- `DELETE /favoritos/servicios/{negocioId}/{servicioId}` borra el favorito propio y responde 204 siempre, aunque no existiera o el servicio ya no esté disponible.
+- Sin índice compuesto nuevo: la consulta ordena por un solo campo dentro de la subcolección. Firestore administra ese índice simple. El emulador no valida índices.
+- `firestore.rules` no lista esta subcolección, así que las apps no pueden leerla ni escribirla directamente; solo la API (T3).
+- **Eliminar la cuenta del cliente** (HU-C14, Servia_BE#116) también debe borrar esta subcolección (`favoritosServicios`), igual que `favoritos` y `tokens`. Pendiente de integrar en esa issue.
 
 ---
 
@@ -691,6 +727,7 @@ usuarios
    │
    ├── 1:N tokens
    ├── 1:N favoritos (solo clientes; el ID es el negocioId)
+   ├── 1:N favoritosServicios (solo clientes; el ID es {negocioId}_{servicioId})
    │
    └── 1:1 con negocio: el ID del negocio es el uid del dueño
 
@@ -825,6 +862,16 @@ limit 100        (MAX_FAVORITOS_NEGOCIOS, por confirmar con el PO)
 ```
 
 Después se leen los negocios con `getAll` y se descartan los no visibles. No requiere índice compuesto.
+
+### 14.8 Servicios favoritos de un cliente
+
+```text
+usuarios/{uid}/favoritosServicios
+orderBy creadoEn DESC
+limit 100        (MAX_FAVORITOS_SERVICIOS, por confirmar con el PO)
+```
+
+Después se leen negocios y servicios en un solo `getAll` y se descartan los inactivos o de negocios no visibles. No requiere índice compuesto.
 
 ---
 
