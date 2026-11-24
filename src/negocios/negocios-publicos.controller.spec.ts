@@ -78,3 +78,45 @@ it('HU-C93 declara cercanos pública antes de :id y documenta su contrato', asyn
   expect(operacion.summary).toContain('HU-C93');
   expect(operacion.description).toContain('no se guardan ni se registran');
 });
+
+it('HU-C26 declara destacados pública y antes de :id en el módulo, y delega', async () => {
+  const { NegociosController } = await import('./negocios.controller.js');
+  const { NegociosModule } = await import('./negocios.module.js');
+  const metodo = Object.getOwnPropertyDescriptor(
+    NegociosPublicosController.prototype,
+    'destacados',
+  )!.value as () => void;
+  const reflector = new Reflector();
+  expect(
+    reflector.getAllAndOverride(ES_PUBLICO, [
+      metodo,
+      NegociosPublicosController,
+    ]),
+  ).toBe(true);
+  expect(
+    reflector.getAllAndOverride(TIPO_CUENTA_REQUERIDO, [
+      metodo,
+      NegociosPublicosController,
+    ]),
+  ).toBeUndefined();
+  expect(Reflect.getMetadata('path', metodo)).toBe('destacados');
+  // Nest registra las rutas en el orden de los controladores: si
+  // NegociosController (GET :id) va antes, «destacados» se tomaría como un id.
+  const controladores = Reflect.getMetadata(
+    'controllers',
+    NegociosModule,
+  ) as unknown[];
+  expect(controladores.indexOf(NegociosPublicosController)).toBeLessThan(
+    controladores.indexOf(NegociosController),
+  );
+  const operacion = Reflect.getMetadata('swagger/apiOperation', metodo);
+  expect(operacion.summary).toContain('HU-C26');
+  expect(operacion.description).toContain('propuesta');
+  expect(operacion.description).toContain('RN-10');
+  const resultado = { items: [] };
+  const destacados = vi.fn().mockResolvedValue(resultado);
+  const controlador = new NegociosPublicosController({
+    destacados,
+  } as unknown as NegociosPublicosService);
+  expect(await controlador.destacados()).toBe(resultado);
+});
