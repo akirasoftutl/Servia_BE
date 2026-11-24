@@ -706,8 +706,21 @@ Es la colección central del flujo de reservas.
 | `actualizadaEn` | timestamp | Sí | Última actualización. |
 | `reprogramadaEn` | timestamp | No | Última reprogramación hecha por el cliente (HU-C71 a HU-C73). No se escribe al crear ni al cancelar. |
 | `recordatorioEnviadoEn` | timestamp | No | Momento en que la tarea programada marcó la reserva para mandar el recordatorio de la cita (HU-C79, HU-N72, BE#112). Se escribe una sola vez, en la misma transacción que decide mandarlo y antes de crear los avisos. Reprogramar la reserva (BE#117) lo borra, así que al confirmarse de nuevo se recuerda para la nueva hora. No se escribe al crear, aceptar ni cancelar. |
+| `completadaEn` | timestamp | No | Momento en que el negocio marcó la reserva como `completada` (MVP-27, `PATCH /reservas/negocio/{id}/completar`). Solo existe en las Completadas, y `GET /negocios/destacados` (HU-C26, BE#118) lo usa para contar las de los últimos 30 días. Las Completadas anteriores a este campo no cuentan para los destacados. |
 | `canceladaPor` | string | No | `cliente` o `negocio`, cuando aplique. |
 | `canceladaEn` | timestamp | No | Fecha de cancelación. |
+
+### Negocios destacados (HU-C26, BE#118)
+
+`GET /negocios/destacados` (pública, sin token, `{ items }` con la forma de `NegocioPublicoDto` de `GET /negocios`, sin paginación). **Propuesta vigente de T18, pendiente de decisión del PO**: no está confirmada. Las constantes están en `src/negocios/destacados.constantes.ts`:
+
+- `VENTANA_DESTACADOS_DIAS = 30`: cuentan las reservas con `estado == "completada"` y `completadaEn >= ahora - 30 días` (hora del servidor; no importa la fecha de la cita).
+- `MAX_DESTACADOS = 10`.
+- Orden: más Completadas primero; empate por nombre alfabético (sin distinguir mayúsculas ni acentos) y luego por id. Un negocio sin Completadas en la ventana no aparece; sin ninguno, `items` es `[]`.
+- Solo negocios que existen y tienen `visible == true` (RN-08, RN-10, RN-11, T10). La pausa de reservas no los oculta: `aceptaReservas` lo indica. Si un negocio vuelve a ser visible, reaparece.
+- Consulta: `reservas` con `estado == "completada"` y `completadaEn >= desde`, con `select("negocioId")`, y los negocios con `getAll` en lotes de 100. No hay caché ni límite en la lectura: se leen todas las Completadas de 30 días en cada petición (suficiente para el tamaño actual). Si pesa, guardar el resultado unos minutos.
+- Eliminar la cuenta de un cliente (BE#116) no cambia el conteo: las reservas se conservan y no se lee `usuarios`.
+- Índice: `reservas` `estado ASC`, `completadaEn ASC` (sección 15); sin él Firestore rechaza la consulta aunque el emulador la acepte.
 
 ### Snapshot del servicio
 
@@ -1022,6 +1035,8 @@ firestore.indexes.json
 
 El índice `estado ASC`, `inicio ASC` de `reservas` (recordatorio de la cita, BE#112) también hay que desplegarlo antes de activar la tarea en un proyecto real: sin él, la consulta falla en Firestore (se registra en el log y no se manda ningún recordatorio) aunque en el emulador pase.
 
+El índice `estado ASC`, `completadaEn ASC` de `reservas` (negocios destacados, BE#118) hay que desplegarlo con `firebase deploy --only firestore` antes de usar `GET /negocios/destacados` en un proyecto real: el emulador no valida índices.
+
 Los índices de `creadoEn DESC` (HU-C21) hay que desplegarlos con `firebase deploy --only firestore` antes de usar `orden=recientes` en un proyecto real: el emulador no valida índices y Firestore rechaza la consulta si faltan. El desempate por `__name__` usa el sentido del último campo, así que no se declara.
 
 Las categorías de servicio (BE#120) no agregan ningún índice: `categoriasServicio` se consulta solo por `activo` y se ordena en memoria, y los servicios se leen por su ruta o por `activo`, como antes.
@@ -1036,6 +1051,7 @@ Las categorías de servicio (BE#120) no agregan ningún índice: `categoriasServ
 | `reservas` | `estado ASC`, `venceEn ASC` | Pendientes vencidas |
 | `reservas` | `negocioId ASC`, `estado ASC`, `venceEn ASC` | Pendientes vigentes del negocio (resumen) |
 | `reservas` | `estado ASC`, `inicio ASC` | Citas Confirmadas por recordar (BE#112) |
+| `reservas` | `estado ASC`, `completadaEn ASC` | Negocios destacados: Completadas de los últimos 30 días (HU-C26, BE#118) |
 | `notificaciones` | `uid ASC`, `creadaEn DESC` | Avisos de un usuario |
 | `tokens` (grupo de colecciones) | `token ASC` (`COLLECTION_GROUP`) | Buscar el token en todos los usuarios para que pertenezca a uno solo |
 | `negocios` | `visible ASC`, `nombre ASC` | Lista de negocios |
