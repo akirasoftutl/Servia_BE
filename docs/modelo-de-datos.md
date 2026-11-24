@@ -571,11 +571,14 @@ Para una nueva reserva:
 venceEn = min(creadaEn + 2 horas, inicio)
 ```
 
-Para una reserva reprogramada se recalcula con el mismo plazo (D5, RN-57):
+Al reprogramar (D5, RN-57; confirmada por el PO, 22-24/11/2026), el plazo depende del estado de partida:
 
 ```text
-venceEn = min(reprogramadaEn + 2 horas, nuevo inicio)
+Confirmada -> Pendiente:  venceEn = min(reprogramadaEn + 2 horas, nuevo inicio)
+Pendiente  -> Pendiente:  venceEn = min(venceEn original, nuevo inicio)
 ```
+
+Una Confirmada que vuelve a Pendiente es una solicitud nueva para el negocio y recibe el plazo completo. Una Pendiente conserva su plazo: reprogramarla nunca lo alarga, solo lo acota al nuevo inicio. Una Pendiente vencida no se puede reprogramar, así que `venceEn` nunca queda en el pasado.
 
 Por lo tanto, una solicitud que se crea para una cita muy cercana puede vencer antes de las dos horas.
 
@@ -640,7 +643,7 @@ Representa una notificación asociada a un usuario.
 
 Para un negocio, `uid` es el `uid` del dueño, que también es el ID del negocio.
 
-Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. Con la reprogramación se agrega `RESERVA_REPROGRAMADA`: el cuerpo lleva folio, nombre del cliente, servicio, fecha y hora anteriores y nuevas en la zona del negocio y advierte que la solicitud espera su respuesta. Todos llevan `reservaId` para que el push abra el detalle en el panel. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea, cancela o mueve igual y el aviso sigue disponible en `GET /notificaciones`. Cada negocio solo recibe los avisos de sus propias reservas (RN-46).
+Los avisos del negocio (MVP-29) se crean después de la operación de la reserva: `NUEVA_SOLICITUD` al registrar una solicitud y `RESERVA_CANCELADA_CLIENTE` cuando el cliente retira o cancela. Con la reprogramación se agrega `RESERVA_REPROGRAMADA`: el cuerpo lleva folio, nombre del cliente, servicio, fecha y hora anteriores y nuevas en la zona del negocio y advierte que la solicitud espera su respuesta. Todos llevan `reservaId` para que el push abra el detalle en el panel. El cuerpo usa el nombre del cliente tomado de `usuarios/{clienteUid}` y las fechas y horas en la zona horaria del negocio, con el mismo formato `dd/mm/aaaa` y `HH:mm` que los avisos del cliente. Si el negocio no tiene tokens o el push falla, la reserva se crea, cancela o mueve igual y el aviso sigue disponible en `GET /notificaciones`. El push de `RESERVA_REPROGRAMADA` respeta la preferencia `nuevaSolicitud` del negocio (T15); la bandeja se crea siempre (D9). Cada negocio solo recibe los avisos de sus propias reservas (RN-46).
 
 La API crea las notificaciones y envía el push correspondiente mediante FCM.
 
