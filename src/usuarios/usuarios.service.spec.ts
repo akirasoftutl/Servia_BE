@@ -63,9 +63,33 @@ describe('UsuariosService', () => {
         nombre: 'Juan Pérez',
         correo: 'juan@example.com',
         telefono: '4771234567',
+        foto: null,
       });
       expect(doc).toHaveBeenCalledWith('c1');
     });
+
+    it('devuelve foto { id, url } cuando el cliente la tiene (HU-C11)', async () => {
+      const foto = {
+        id: 'f1',
+        url: 'https://x.supabase.co/a/clientes/c1/f1.jpg',
+      };
+      const { servicio } = crearDoble({ ...cliente, foto });
+
+      await expect(servicio.obtenerPerfil('c1')).resolves.toMatchObject({
+        foto,
+      });
+    });
+
+    it.each([{ id: 'f1' }, { url: 'https://x' }, 'texto', 5, {}])(
+      'devuelve foto null si el campo guardado está malformado (%j)',
+      async (foto) => {
+        const { servicio } = crearDoble({ ...cliente, foto });
+
+        await expect(servicio.obtenerPerfil('c1')).resolves.toMatchObject({
+          foto: null,
+        });
+      },
+    );
 
     it('responde 404 si la cuenta no tiene perfil', async () => {
       const { servicio } = crearDoble(undefined);
@@ -112,6 +136,7 @@ describe('UsuariosService', () => {
         nombre: 'Juan Pablo Pérez',
         correo: 'juan@example.com',
         telefono: '4779876543',
+        foto: null,
       });
     });
 

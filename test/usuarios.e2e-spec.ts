@@ -146,6 +146,7 @@ describe('Perfil del cliente por HTTP (MVP-05)', () => {
         nombre: 'Juan Pérez',
         correo: 'juan@example.com',
         telefono: '4771234567',
+        foto: null,
       });
     });
 
@@ -180,6 +181,7 @@ describe('Perfil del cliente por HTTP (MVP-05)', () => {
         nombre: 'Juan Pablo',
         correo: 'juan@example.com',
         telefono: '4779876543',
+        foto: null,
       });
       expect(estado.usuarios.get('c1')).toMatchObject({
         nombre: 'Juan Pablo',

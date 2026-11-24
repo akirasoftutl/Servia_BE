@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import {
   construirUrlFoto,
   rutaDesdeUrlFoto,
@@ -14,7 +15,16 @@ export class StorageFalso {
   >();
   readonly eliminados: string[] = [];
 
-  verificarConfigurado(): void {}
+  /** false simula Supabase sin variables de entorno (responde 503). */
+  configurado = true;
+
+  verificarConfigurado(): void {
+    if (!this.configurado) {
+      throw new ServiceUnavailableException(
+        'Supabase Storage no está configurado en el servidor.',
+      );
+    }
+  }
 
   async subir(
     ruta: string,
