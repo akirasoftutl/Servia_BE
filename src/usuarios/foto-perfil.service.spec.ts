@@ -133,9 +133,9 @@ describe('FotoPerfilService (HU-C11, T18)', () => {
       expect([...storage.archivos.keys()]).toEqual([
         `clientes/c1/${previa.id}.jpg`,
       ]);
-      expect((db.almacen.get('usuarios/c1')?.foto as { id: string }).id).toBe(
-        previa.id,
-      );
+      expect(db.almacen.get('usuarios/c1')?.foto).toMatchObject({
+        id: previa.id,
+      });
     });
 
     it.each([

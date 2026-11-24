@@ -19,7 +19,8 @@ import {
 describe('Foto de perfil del cliente por HTTP (HU-C11, T18)', () => {
   let app: INestApplication;
   let db: FirestoreEnMemoria;
-  let storage: StorageFalso;
+  // Una sola instancia: Nest la recibe al compilar; cada prueba la deja limpia.
+  const storage = new StorageFalso();
 
   beforeAll(async () => {
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
@@ -38,7 +39,7 @@ describe('Foto de perfil del cliente por HTTP (HU-C11, T18)', () => {
         firestore: () => db,
       })
       .overrideProvider(SupabaseService)
-      .useFactory({ factory: () => storage })
+      .useValue(storage)
       .compile();
     app = modulo.createNestApplication();
     app.useGlobalPipes(
@@ -54,7 +55,9 @@ describe('Foto de perfil del cliente por HTTP (HU-C11, T18)', () => {
 
   beforeEach(() => {
     db = new FirestoreEnMemoria();
-    storage = new StorageFalso();
+    storage.archivos.clear();
+    storage.eliminados.length = 0;
+    storage.configurado = true;
     for (const uid of ['c1', 'c2']) {
       db.sembrar(`usuarios/${uid}`, {
         tipo: 'cliente',
