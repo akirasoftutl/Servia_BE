@@ -63,6 +63,7 @@ El documento utiliza como ID el mismo `uid` entregado por Firebase Authenticatio
 | `correo` | string | Sí | Correo de la cuenta. La unicidad la administra Firebase Authentication. |
 | `telefono` | string | Sí | Teléfono de contacto (MVP-01, MVP-02). |
 | `activo` | boolean | Sí | Indica si la cuenta puede utilizar el sistema. Al desactivarla, la API también deshabilita al usuario en Firebase Authentication para que no pueda iniciar sesión (RN-08, MVP-03). |
+| `foto` | map `{ id, url }` | No | Foto de perfil del cliente (HU-C11, T18). `id` es un UUID y `url` la dirección pública y estable en Supabase Storage (nunca la ruta interna). Ausente si no hay foto; solo clientes, una por cliente. La escribe solo la API (`POST` y `DELETE /usuarios/yo/foto`) y solo la ve el propio cliente en `GET /usuarios/yo`; el archivo está en `clientes/{uid}/{id}.{jpg\|png\|webp}` del bucket (`docs/supabase.md`). |
 | `creadoEn` | timestamp | Sí | Fecha de creación en UTC. |
 | `actualizadoEn` | timestamp | Sí | Última actualización en UTC. |
 
@@ -84,6 +85,7 @@ El documento utiliza como ID el mismo `uid` entregado por Firebase Authenticatio
 
 - No almacenar `password`.
 - El `uid` de Firebase Authentication es la identidad de la cuenta.
+- `foto`: al reemplazarla o quitarla la API borra el archivo anterior de Supabase. Al eliminar la cuenta del cliente (Servia_BE#116) hay que borrar también el archivo (`FotoPerfilService.borrarArchivo`); ningún dato de `foto` se expone en las rutas del negocio (reservas, clientes).
 - La API valida el custom claim `tipo` para proteger endpoints específicos de cliente o negocio.
 - Un usuario no puede modificar directamente su documento desde las aplicaciones.
 

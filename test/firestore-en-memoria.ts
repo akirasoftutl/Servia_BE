@@ -1,3 +1,5 @@
+import { FieldValue } from 'firebase-admin/firestore';
+
 /**
  * Doble de Firestore en memoria para pruebas de reservas.
  *
@@ -11,6 +13,19 @@
  */
 
 type Datos = Record<string, any>;
+
+/** Aplica un update: los campos con FieldValue.delete() se quitan del documento. */
+function aplicarCambios(actual: Datos, cambios: Datos): Datos {
+  const resultado = { ...actual };
+  for (const [campo, valor] of Object.entries(cambios)) {
+    if (valor instanceof FieldValue && valor.isEqual(FieldValue.delete())) {
+      delete resultado[campo];
+    } else {
+      resultado[campo] = valor;
+    }
+  }
+  return resultado;
+}
 type Filtro = [campo: string, operador: string, valor: unknown];
 
 const comparable = (valor: unknown): number | string => {
@@ -452,7 +467,7 @@ class Documento {
     if (!actual) {
       throw new Error(`El documento ${this.path} no existe.`);
     }
-    this.db.escribir(this.path, { ...actual, ...datos });
+    this.db.escribir(this.path, aplicarCambios(actual, datos));
   }
 
   /** Idempotente, como en Firestore: borrar lo que no existe no falla. */
@@ -506,7 +521,7 @@ export class Transaccion {
       if (!actual) {
         throw new Error(`El documento ${ref.path} no existe.`);
       }
-      this.db.escribir(ref.path, { ...actual, ...datos });
+      this.db.escribir(ref.path, aplicarCambios(actual, datos));
     });
     return this;
   }

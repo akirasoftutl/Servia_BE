@@ -55,7 +55,7 @@ import {
   mimeImagen,
   validarFoto,
   type ArchivoSubido,
-} from './fotos-imagen.util.js';
+} from '../comun/imagenes/fotos-imagen.util.js';
 import { MAX_FOTOS_GALERIA, normalizarFotos } from './fotos.util.js';
 import {
   calcularPeriodoBloqueoUtc,

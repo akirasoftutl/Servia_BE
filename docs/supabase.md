@@ -1,6 +1,6 @@
 # Supabase Storage en Servia
 
-Las fotos de los negocios se guardan en un bucket de **Supabase Storage**. Firebase se sigue usando para Authentication, Firestore y Cloud Messaging; solo cambió el almacenamiento de archivos.
+Las fotos de los negocios y la foto de perfil de los clientes se guardan en un bucket de **Supabase Storage**. Firebase se sigue usando para Authentication, Firestore y Cloud Messaging; solo cambió el almacenamiento de archivos.
 
 ## Crear el bucket
 
@@ -26,9 +26,10 @@ SUPABASE_STORAGE_BUCKET=fotos-negocios
 
 ## Cómo se guardan los archivos
 
-- Ruta: `negocios/{uid}/{fotoId}.{ext}` (`jpg`, `png` o `webp`).
-- URL pública: `https://<project-ref>.supabase.co/storage/v1/object/public/{bucket}/negocios/{uid}/{fotoId}.{ext}`.
-- En Firestore solo se guarda `{ id, url }`; la ruta interna no se expone.
+- Ruta de las fotos del negocio: `negocios/{uid}/{fotoId}.{ext}` (`jpg`, `png` o `webp`).
+- Ruta de la foto de perfil del cliente (HU-C11): `clientes/{uid}/{fotoId}.{ext}`, en el mismo bucket y sin variables nuevas. Una por cliente: `POST /usuarios/yo/foto` reemplaza y borra la anterior, `DELETE /usuarios/yo/foto` la quita (204, idempotente).
+- URL pública: `https://<project-ref>.supabase.co/storage/v1/object/public/{bucket}/negocios/{uid}/{fotoId}.{ext}` (o `clientes/...`).
+- En Firestore solo se guarda `{ id, url }` (`negocios/{id}.fotos` y `usuarios/{uid}.foto`); la ruta interna no se expone.
 - Al reemplazar la portada o borrar una foto, la API elimina el archivo con la service role key.
 
 ## Probar
@@ -44,6 +45,16 @@ curl -X POST http://localhost:3000/negocios/mio/fotos \
 # 3. Borrarla
 curl -X DELETE http://localhost:3000/negocios/mio/fotos/<fotoId> \
   -H "Authorization: Bearer <ID token de Firebase>"
+```
+
+Foto de perfil de un cliente:
+
+```bash
+curl -X POST http://localhost:3000/usuarios/yo/foto \
+  -H "Authorization: Bearer <ID token de un cliente>" \
+  -F "archivo=@foto.jpg"
+curl -X DELETE http://localhost:3000/usuarios/yo/foto \
+  -H "Authorization: Bearer <ID token de un cliente>"
 ```
 
 Si la imagen devuelve 400/403 al abrirla, revisa que el bucket esté marcado como **Public**.

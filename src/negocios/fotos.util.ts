@@ -23,7 +23,11 @@ export function normalizarFotos(valor: unknown): FotosNegocioDto {
   };
 }
 
-function normalizarFoto(valor: unknown): FotoDto | null {
+/**
+ * Normaliza una foto guardada como `{ id, url }`. Devuelve null si falta o está
+ * malformada. La usan el negocio (`fotos`) y el cliente (`usuarios/{uid}.foto`).
+ */
+export function normalizarFoto(valor: unknown): FotoDto | null {
   if (!valor || typeof valor !== 'object') return null;
   const { id, url } = valor as { id?: unknown; url?: unknown };
   if (

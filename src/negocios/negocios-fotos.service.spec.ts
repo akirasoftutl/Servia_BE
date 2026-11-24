@@ -7,75 +7,26 @@ import {
 } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { FirestoreEnMemoria } from '../../test/firestore-en-memoria.js';
+import {
+  BUCKET,
+  jpegValido,
+  pngValido,
+  StorageFalso,
+  URL_SUPABASE,
+  webpValido,
+} from '../../test/storage-falso.js';
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import type { FirebaseService } from '../comun/firebase/firebase.service.js';
+import { construirUrlFoto } from '../comun/supabase/supabase-url.util.js';
 import type { SupabaseService } from '../comun/supabase/supabase.service.js';
 import {
-  construirUrlFoto,
-  rutaDesdeUrlFoto,
-} from '../comun/supabase/supabase-url.util.js';
-import { MAX_FOTO_BYTES, quitarExif } from './fotos-imagen.util.js';
+  MAX_FOTO_BYTES,
+  quitarExif,
+} from '../comun/imagenes/fotos-imagen.util.js';
 import { NegociosService } from './negocios.service.js';
 
 const NEGOCIO: UsuarioAutenticado = { uid: 'n1', tipo: 'negocio' };
 const CLIENTE: UsuarioAutenticado = { uid: 'c1', tipo: 'cliente' };
-const URL_SUPABASE = 'https://proyecto.supabase.co';
-const BUCKET = 'fotos-negocios';
-
-class StorageFalso {
-  readonly archivos = new Map<
-    string,
-    { contenido: Buffer; contentType: string }
-  >();
-  readonly eliminados: string[] = [];
-
-  verificarConfigurado(): void {}
-
-  async subir(
-    ruta: string,
-    contenido: Buffer,
-    contentType: string,
-  ): Promise<string> {
-    await new Promise<void>((resolver) => setImmediate(resolver));
-    this.archivos.set(ruta, {
-      contenido: Buffer.from(contenido),
-      contentType,
-    });
-    return construirUrlFoto(URL_SUPABASE, BUCKET, ruta);
-  }
-
-  async borrar(ruta: string | null): Promise<void> {
-    if (!ruta) return;
-    await new Promise<void>((resolver) => setImmediate(resolver));
-    this.eliminados.push(ruta);
-    this.archivos.delete(ruta);
-  }
-
-  rutaDesdeUrl(url: string): string | null {
-    return rutaDesdeUrlFoto(url, BUCKET);
-  }
-}
-
-function jpegValido(): Buffer {
-  return Buffer.from([
-    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xd9,
-  ]);
-}
-
-function pngValido(): Buffer {
-  const firma = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const iend = Buffer.alloc(12);
-  iend.write('IEND', 4, 'ascii');
-  return Buffer.concat([firma, iend]);
-}
-
-function webpValido(): Buffer {
-  const encabezado = Buffer.alloc(12);
-  encabezado.write('RIFF', 0, 'ascii');
-  encabezado.writeUInt32LE(4, 4);
-  encabezado.write('WEBP', 8, 'ascii');
-  return encabezado;
-}
 
 function crearServicio(
   db: FirestoreEnMemoria,

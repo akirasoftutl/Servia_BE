@@ -1,16 +1,16 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   Logger,
-  NotFoundException,
 } from '@nestjs/common';
 import { FieldValue, type DocumentData } from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
+import { normalizarFoto } from '../negocios/fotos.util.js';
 import type { ActualizarPerfilClienteDto } from './dto/actualizar-perfil-cliente.dto.js';
 import type { RespuestaPerfilClienteDto } from './dto/respuesta-perfil-cliente.dto.js';
+import { validarPerfilCliente } from './perfil-cliente.util.js';
 
 // Perfil del cliente (MVP-05). El uid siempre viene del token (RN-04, RN-09):
 // este servicio no recibe uid de la URL ni del cuerpo.
@@ -20,7 +20,7 @@ export class UsuariosService {
 
   constructor(private readonly firebase: FirebaseService) {}
 
-  /** GET /usuarios/yo: nombre, correo y teléfono de `usuarios/{uid}`. */
+  /** GET /usuarios/yo: nombre, correo, teléfono y foto de `usuarios/{uid}`. */
   async obtenerPerfil(uid: string): Promise<RespuestaPerfilClienteDto> {
     const datos = await this.leerPerfilCliente(uid);
     return aPerfil(datos);
@@ -128,29 +128,9 @@ export class UsuariosService {
       .doc(uid)
       .get();
 
-    if (!documento.exists) {
-      throw new NotFoundException(
-        'La cuenta no tiene un perfil registrado en el sistema.',
-      );
-    }
-
-    const datos = documento.data() ?? {};
-
-    // Igual que GET /auth/yo: la cuenta desactivada no puede usar el sistema (RN-08).
-    if (datos.activo === false) {
-      throw new ForbiddenException(
-        'La cuenta está desactivada y no puede usar el sistema.',
-      );
-    }
-
-    // Defensa adicional al claim del token: el documento debe ser de cliente (RN-09).
-    if (datos.tipo !== undefined && datos.tipo !== 'cliente') {
-      throw new ForbiddenException(
-        'Esta ruta solo está disponible para cuentas de cliente.',
-      );
-    }
-
-    return datos;
+    return validarPerfilCliente(
+      documento.exists ? documento.data() : undefined,
+    );
   }
 }
 
@@ -159,5 +139,6 @@ function aPerfil(datos: DocumentData): RespuestaPerfilClienteDto {
     nombre: (datos.nombre as string | undefined) ?? '',
     correo: (datos.correo as string | undefined) ?? '',
     telefono: (datos.telefono as string | undefined) ?? '',
+    foto: normalizarFoto(datos.foto),
   };
 }

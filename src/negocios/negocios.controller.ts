@@ -83,8 +83,11 @@ import { CrearBloqueoDto } from './dto/crear-bloqueo.dto.js';
 import { RespuestaBloqueoDto } from './dto/respuesta-bloqueo.dto.js';
 import { RespuestaConflictoBloqueoDto } from './dto/respuesta-conflicto-bloqueo.dto.js';
 import { RespuestaConflictoHorarioDto } from './dto/respuesta-conflicto-horario.dto.js';
-import { FiltroFotoDemasiadoGrande } from './filtros/foto-demasiado-grande.filter.js';
-import { MAX_FOTO_BYTES, type ArchivoSubido } from './fotos-imagen.util.js';
+import { FiltroFotoDemasiadoGrande } from '../comun/imagenes/foto-demasiado-grande.filter.js';
+import {
+  MAX_FOTO_BYTES,
+  type ArchivoSubido,
+} from '../comun/imagenes/fotos-imagen.util.js';
 import { NegociosService } from './negocios.service.js';
 import { ResumenNegocioService } from './resumen-negocio.service.js';
 
