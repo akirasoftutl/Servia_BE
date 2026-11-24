@@ -31,6 +31,14 @@ let corrida = '';
 const HORA = 3_600_000;
 const DIA = 24 * HORA;
 const CLIENTE_ELIMINADO = 'Cliente eliminado';
+// Hijos de usuarios/{uid} que la baja debe arrastrar (favoritosServicios: BE#122).
+const SUBCOLECCIONES = [
+  'tokens',
+  'preferencias',
+  'limites',
+  'favoritos',
+  'favoritosServicios',
+];
 
 describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
   let app: INestApplication;
@@ -111,6 +119,11 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
     });
     await db().doc(`usuarios/${u}/favoritos/${negocioId}`).set({
       negocioId,
+      creadoEn: Timestamp.now(),
+    });
+    await db().doc(`usuarios/${u}/favoritosServicios/${negocioId}_s1`).set({
+      negocioId,
+      servicioId: 's1',
       creadoEn: Timestamp.now(),
     });
   }
@@ -216,7 +229,7 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
       expect(respuesta.text).toBe('');
       expect(await existeEnAuth(uid)).toBe(false);
       expect(await existePerfil(uid)).toBe(false);
-      for (const sub of ['tokens', 'preferencias', 'limites', 'favoritos']) {
+      for (const sub of SUBCOLECCIONES) {
         expect(await subcoleccion(uid, sub)).toBe(0);
       }
     });
@@ -232,7 +245,7 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
       expect((await db().doc(`usuarios/${uid2}`).get()).data()).toEqual(
         perfil2,
       );
-      for (const sub of ['tokens', 'preferencias', 'limites', 'favoritos']) {
+      for (const sub of SUBCOLECCIONES) {
         expect(await subcoleccion(uid2, sub)).toBe(1);
       }
       expect(await existeEnAuth(negocioId)).toBe(true);
@@ -305,7 +318,7 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
         const perfil = (await db().doc(`usuarios/${uid}`).get()).data()!;
         expect(perfil.nombre).toBe('Ana Pérez');
         expect(perfil).not.toHaveProperty('eliminandoEn');
-        for (const sub of ['tokens', 'preferencias', 'limites', 'favoritos']) {
+        for (const sub of SUBCOLECCIONES) {
           expect(await subcoleccion(uid, sub)).toBe(1);
         }
         expect((await db().doc('reservas/res1').get()).data()!.estado).toBe(
@@ -620,7 +633,7 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
     });
   });
 
-  describe('fallos a medias e idempotencia', () => {
+  describe('fallos a medias (criterio 6 de la issue)', () => {
     function fallarAuth(codigo?: string) {
       const firebase = app.get(FirebaseService);
       const real = firebase.auth();
@@ -635,41 +648,16 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
       );
     }
 
-    it('si falla Authentication responde 503, y repetir la petición termina el trabajo (204)', async () => {
-      await sembrarHijos(uid);
-      await sembrarReserva('hcom', 'completada', -5 * DIA);
-      fallarAuth('auth/internal-error');
-
-      const fallida = await eliminar().expect(503);
-      expect(fallida.body.message).toBe(
-        'No se pudo eliminar tu usuario. Vuelve a intentarlo en unos minutos.',
-      );
-      // Authentication es lo último: el usuario sigue y puede reintentar.
-      expect(await existeEnAuth(uid)).toBe(true);
-      // Lo demás ya estaba limpio y las reservas se conservan.
-      expect(await existePerfil(uid)).toBe(false);
-      expect((await db().doc('reservas/hcom').get()).exists).toBe(true);
-
-      vi.restoreAllMocks();
-      await eliminar().expect(204);
-      expect(await existeEnAuth(uid)).toBe(false);
-      for (const sub of ['tokens', 'preferencias', 'limites', 'favoritos']) {
-        expect(await subcoleccion(uid, sub)).toBe(0);
-      }
-    });
-
-    it('si falla Firestore a medias responde 503 con el usuario intacto y el reintento termina', async () => {
-      await sembrarHijos(uid);
+    /** Hace fallar un método de Firestore (la transacción de la baja no se toca). */
+    function fallarFirestore(metodo: 'recursiveDelete' | 'batch') {
       const firebase = app.get(FirebaseService);
       const real = firebase.firestore();
-      let falla = true;
       vi.spyOn(firebase, 'firestore').mockReturnValue(
         new Proxy(real, {
           get: (objetivo, propiedad) => {
-            if (propiedad === 'recursiveDelete' && falla) {
+            if (propiedad === metodo) {
               return () => {
-                falla = false;
-                return Promise.reject(new Error('Firestore caído'));
+                throw new Error('Firestore caído');
               };
             }
             const valor = Reflect.get(objetivo, propiedad);
@@ -677,26 +665,146 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
           },
         }),
       );
+    }
 
-      await eliminar().expect(503);
+    async function sembrarTodo() {
+      await sembrarHijos(uid);
+      await sembrarReserva('hcom', 'completada', -5 * DIA);
+      await db().doc('notificaciones/aviso-propio').set({
+        uid,
+        tipo: 'SOLICITUD_REGISTRADA',
+        titulo: 't',
+        cuerpo: 'c',
+        leida: false,
+        creadaEn: new Date(),
+      });
+      const ruta = `clientes/${uid}/f1.jpg`;
+      storage.archivos.set(ruta, {
+        contenido: Buffer.from('x'),
+        contentType: 'image/jpeg',
+      });
+      await db()
+        .doc(`usuarios/${uid}`)
+        .update({
+          foto: { id: 'f1', url: construirUrlFoto(URL_SUPABASE, BUCKET, ruta) },
+        });
+      return ruta;
+    }
+
+    it('si falla Authentication responde 503 y nada se tocó: perfil, tokens, favoritos, avisos y foto intactos, sin marca de baja', async () => {
+      const ruta = await sembrarTodo();
+      const perfilAntes = (await db().doc(`usuarios/${uid}`).get()).data();
+      fallarAuth('auth/internal-error');
+
+      const fallida = await eliminar().expect(503);
+
+      expect(fallida.body.message).toBe(
+        'No se pudo eliminar tu usuario. Vuelve a intentarlo en unos minutos.',
+      );
       expect(await existeEnAuth(uid)).toBe(true);
-      // La cuenta quedó bloqueada para nuevas reservas mientras no termina.
-      expect(
-        (await db().doc(`usuarios/${uid}`).get()).data()!.eliminandoEn,
-      ).toBeDefined();
+      expect(await existePerfil(uid)).toBe(true);
+      // Ni la marca de baja ni ningún otro campo del perfil cambió.
+      expect((await db().doc(`usuarios/${uid}`).get()).data()).toEqual(
+        perfilAntes,
+      );
+      for (const sub of SUBCOLECCIONES) {
+        expect(await subcoleccion(uid, sub)).toBe(1);
+      }
+      expect((await db().doc('notificaciones/aviso-propio').get()).exists).toBe(
+        true,
+      );
+      expect(storage.archivos.has(ruta)).toBe(true);
+      expect(storage.eliminados).toEqual([]);
+      expect((await db().doc('reservas/hcom').get()).exists).toBe(true);
+    });
+
+    it('tras fallar Authentication la cuenta sigue usable: puede crear una reserva', async () => {
+      await prepararNegocioReservable();
+      await sembrarHijos(uid);
+      fallarAuth('auth/internal-error');
+      await eliminar().expect(503);
+      vi.restoreAllMocks();
+
+      await reservar(token, 3).expect(201);
+    });
+
+    it('tras fallar Authentication se puede volver a pedir la baja y termina (204)', async () => {
+      await sembrarTodo();
+      fallarAuth('auth/internal-error');
+      await eliminar().expect(503);
+      vi.restoreAllMocks();
 
       await eliminar().expect(204);
+
       expect(await existeEnAuth(uid)).toBe(false);
       expect(await existePerfil(uid)).toBe(false);
-      for (const sub of ['tokens', 'preferencias', 'limites', 'favoritos']) {
+      for (const sub of SUBCOLECCIONES) {
         expect(await subcoleccion(uid, sub)).toBe(0);
       }
     });
 
-    it('si Authentication ya no tiene al usuario (auth/user-not-found) cuenta como hecho', async () => {
+    it('si Authentication ya no tiene al usuario (auth/user-not-found) cuenta como hecho y continúa la limpieza', async () => {
+      await sembrarHijos(uid);
       fallarAuth('auth/user-not-found');
+
       await eliminar().expect(204);
+
       expect(await existePerfil(uid)).toBe(false);
+      for (const sub of SUBCOLECCIONES) {
+        expect(await subcoleccion(uid, sub)).toBe(0);
+      }
+    });
+
+    it('si falla la limpieza después de borrar Authentication responde 204, lo registra con el uid y deja el perfil marcado como rastro', async () => {
+      await sembrarHijos(uid);
+      fallarFirestore('recursiveDelete');
+      const log = vi.spyOn(
+        (await import('@nestjs/common')).Logger.prototype,
+        'error',
+      );
+
+      const respuesta = await eliminar().expect(204);
+
+      expect(respuesta.text).toBe('');
+      expect(await existeEnAuth(uid)).toBe(false);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(uid),
+        expect.anything(),
+      );
+      // Sin datos personales en el registro.
+      for (const llamada of log.mock.calls) {
+        expect(String(llamada[0])).not.toMatch(/Ana|ana-|4771111111/);
+      }
+      // El perfil queda con eliminandoEn: soporte o un barrido lo termina,
+      // y la cuenta sigue sin poder crear reservas.
+      const perfil = (await db().doc(`usuarios/${uid}`).get()).data();
+      expect(perfil).toBeDefined();
+      expect(perfil!.eliminandoEn).toBeDefined();
+      expect(await subcoleccion(uid, 'tokens')).toBe(1);
+    });
+
+    it('si falla al borrar los avisos también responde 204 y conserva el perfil marcado', async () => {
+      await sembrarTodo();
+      fallarFirestore('batch');
+
+      await eliminar().expect(204);
+
+      expect(await existeEnAuth(uid)).toBe(false);
+      expect(
+        (await db().doc(`usuarios/${uid}`).get()).data()!.eliminandoEn,
+      ).toBeDefined();
+    });
+
+    it('un fallo de la limpieza no impide los pasos siguientes (la foto se borra igual)', async () => {
+      const ruta = await sembrarTodo();
+      fallarFirestore('recursiveDelete');
+
+      await eliminar().expect(204);
+
+      expect(storage.archivos.has(ruta)).toBe(false);
+      expect((await db().doc('notificaciones/aviso-propio').get()).exists).toBe(
+        false,
+      );
     });
   });
 
