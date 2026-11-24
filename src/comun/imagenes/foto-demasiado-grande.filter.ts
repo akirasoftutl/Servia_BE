@@ -6,7 +6,7 @@ import {
   PayloadTooLargeException,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { MENSAJE_FOTO_GRANDE } from '../fotos-imagen.util.js';
+import { MENSAJE_FOTO_GRANDE } from './fotos-imagen.util.js';
 
 /**
  * Multer rechaza el archivo antes de llegar al controlador cuando supera el
