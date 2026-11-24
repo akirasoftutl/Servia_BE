@@ -100,10 +100,9 @@ describe('ReservasClienteService.obtenerDetalle (MVP-20)', () => {
         motivo: null,
         cancelable: true,
         cancelableHasta: INICIO.toISOString(),
-        reprogramable: false,
-        reprogramableHasta: null,
-        motivoNoReprogramable:
-          'Esta reserva ya no se puede cambiar porque está pendiente.',
+        reprogramable: true,
+        reprogramableHasta: INICIO.toISOString(),
+        motivoNoReprogramable: null,
       });
       expect(db.lecturas).toEqual(['reservas/r1', 'negocios/n1']);
     },
@@ -392,11 +391,18 @@ describe('ReservasClienteService.obtenerDetalle: reprogramable (HU-C74)', () => 
       motivo: 'La cita ya pasó; esta reserva ya no se puede cambiar.',
     },
     {
-      nombre: 'Pendiente',
+      nombre: 'Pendiente no vencida',
       cambios: {},
-      reprogramable: false,
-      hasta: null,
-      motivo: 'Esta reserva ya no se puede cambiar porque está pendiente.',
+      reprogramable: true,
+      hasta: INICIO.toISOString(),
+      motivo: null,
+    },
+    {
+      nombre: 'Pendiente con menos de 24 h para la cita',
+      cambios: { inicio: new Date(AHORA.getTime() + 3 * hora) },
+      reprogramable: true,
+      hasta: new Date(AHORA.getTime() + 3 * hora).toISOString(),
+      motivo: null,
     },
     {
       nombre: 'Pendiente vencida',
@@ -404,7 +410,14 @@ describe('ReservasClienteService.obtenerDetalle: reprogramable (HU-C74)', () => 
       reprogramable: false,
       hasta: null,
       motivo:
-        'Esta reserva ya no se puede cambiar porque está rechazada_vencimiento.',
+        'Esta solicitud venció sin respuesta del negocio y ya no se puede cambiar.',
+    },
+    {
+      nombre: 'Pendiente con la cita ya pasada',
+      cambios: { inicio: new Date(AHORA.getTime() - hora) },
+      reprogramable: false,
+      hasta: new Date(AHORA.getTime() - hora).toISOString(),
+      motivo: 'La cita ya pasó; esta reserva ya no se puede cambiar.',
     },
     {
       nombre: 'Cancelada',

@@ -124,7 +124,9 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
       ...datos,
     });
   const detalle = (token = 'c1') =>
-    request(servidor()).get('/reservas/mias/r1').set('Authorization', `Bearer ${token}`);
+    request(servidor())
+      .get('/reservas/mias/r1')
+      .set('Authorization', `Bearer ${token}`);
   const disponibilidadDeLaReserva = (query = '', id = 'r1', token = 'c1') =>
     request(servidor())
       .get(`/reservas/mias/${id}/disponibilidad${query}`)
@@ -228,14 +230,14 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
 
   it.each([
     [
-      'pendiente',
-      { estado: 'pendiente' },
-      'Esta reserva ya no se puede cambiar porque está pendiente.',
-    ],
-    [
       'pendiente vencida',
       { estado: 'pendiente', venceEn: new Date(AHORA.getTime() - 1) },
-      'Esta reserva ya no se puede cambiar porque está rechazada_vencimiento.',
+      'Esta solicitud venció sin respuesta del negocio y ya no se puede cambiar.',
+    ],
+    [
+      'pendiente con la cita pasada',
+      { estado: 'pendiente', inicio: new Date(AHORA.getTime() - 1) },
+      'La cita ya pasó; esta reserva ya no se puede cambiar.',
     ],
     [
       'cancelada',
@@ -264,6 +266,40 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
     expect(respuesta.body.message).toBe(mensaje);
     expect(db.almacen.get('reservas/r1')).toEqual(original);
     expect(db.documentos('notificaciones')).toHaveLength(0);
+  });
+
+  it('C4: reprograma una Pendiente no vencida: sigue Pendiente y recalcula venceEn (T18, RN-57)', async () => {
+    cambiarReserva({
+      estado: 'pendiente',
+      venceEn: new Date(AHORA.getTime() + 30 * 60 * 1000),
+    });
+    const respuesta = await reprogramar().expect(200);
+    expect(respuesta.body).toMatchObject({
+      estado: 'pendiente',
+      inicio: NUEVO_INICIO.toISOString(),
+      venceEn: new Date(AHORA.getTime() + 2 * HORA_MS).toISOString(),
+    });
+    expect(db.almacen.get('reservas/r1')).toMatchObject({
+      estado: 'pendiente',
+      inicio: NUEVO_INICIO,
+      venceEn: new Date(AHORA.getTime() + 2 * HORA_MS),
+    });
+    expect(db.documentos('notificaciones')).toHaveLength(1);
+  });
+
+  it('C4: una Pendiente puede moverse sobre su propio horario y cambiar de servicio', async () => {
+    cambiarReserva({ estado: 'pendiente' });
+    await reprogramar('r1', 'c1', {
+      inicio: '2026-11-10T10:30:00-06:00',
+    }).expect(200);
+    await reprogramar('r1', 'c1', {
+      inicio: '2026-11-10T10:30:00-06:00',
+      servicioId: 's2',
+    }).expect(200);
+    expect(db.almacen.get('reservas/r1')).toMatchObject({
+      estado: 'pendiente',
+      servicio: { id: 's2', nombre: 'Tinte' },
+    });
   });
 
   it('C4: acepta el borde de 24 horas exactas', async () => {
@@ -298,7 +334,10 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
     expect(respuesta.body.message).toBe(
       'Servicio no encontrado o no está disponible.',
     );
-    expect(db.almacen.get('reservas/r1')).toHaveProperty('estado', 'confirmada');
+    expect(db.almacen.get('reservas/r1')).toHaveProperty(
+      'estado',
+      'confirmada',
+    );
   });
 
   it.each(['r1', 'no-existe'])(
@@ -319,7 +358,10 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
       .expect(401);
     await reprogramar('r1', 'invalido').expect(401);
     await reprogramar('r1', 'negocio-1').expect(403);
-    expect(db.almacen.get('reservas/r1')).toHaveProperty('estado', 'confirmada');
+    expect(db.almacen.get('reservas/r1')).toHaveProperty(
+      'estado',
+      'confirmada',
+    );
   });
 
   it('C5: rechaza cuerpo inválido, campo extra o id con diagonal', async () => {
@@ -332,13 +374,15 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
     expect(extra.body.camposConError).toContain('clienteUid');
     const id = await reprogramar('a%2Fb').expect(400);
     expect(id.body.message).toBe('La reserva no es válida.');
-    expect(db.almacen.get('reservas/r1')).toHaveProperty('estado', 'confirmada');
+    expect(db.almacen.get('reservas/r1')).toHaveProperty(
+      'estado',
+      'confirmada',
+    );
   });
 
   it('C6: la disponibilidad propia excluye la reserva; la pública no', async () => {
-    const propias = await disponibilidadDeLaReserva(
-      '?fecha=2026-11-10',
-    ).expect(200);
+    const propias =
+      await disponibilidadDeLaReserva('?fecha=2026-11-10').expect(200);
     expect(
       propias.body.find((hora: { hora: string }) => hora.hora === '10:00'),
     ).toEqual({ hora: '10:00', disponible: true });
@@ -355,15 +399,13 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
   it('C6: la disponibilidad propia responde 404 si la reserva es ajena y valida fecha y servicio', async () => {
     const ajena = await disponibilidadDeLaReserva('', 'r1', 'c2').expect(404);
     expect(ajena.body.message).toBe('La reserva no existe.');
-    const fecha = await disponibilidadDeLaReserva('?fecha=2026-12-15').expect(
-      400,
-    );
+    const fecha =
+      await disponibilidadDeLaReserva('?fecha=2026-12-15').expect(400);
     expect(fecha.body.message).toContain(
       'La fecha debe estar dentro de los próximos 30 días.',
     );
-    const servicio = await disponibilidadDeLaReserva('?servicioId=otro').expect(
-      404,
-    );
+    const servicio =
+      await disponibilidadDeLaReserva('?servicioId=otro').expect(404);
     expect(servicio.body.message).toBe(
       'Servicio no encontrado o no está disponible.',
     );
@@ -373,19 +415,26 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
     const vigente = await detalle().expect(200);
     expect(vigente.body).toMatchObject({
       reprogramable: true,
-      reprogramableHasta: new Date(INICIO.getTime() - 24 * HORA_MS).toISOString(),
+      reprogramableHasta: new Date(
+        INICIO.getTime() - 24 * HORA_MS,
+      ).toISOString(),
       motivoNoReprogramable: null,
     });
     await reprogramar().expect(200);
 
+    // T18: tras reprogramar queda Pendiente y se puede volver a mover hasta la cita.
     const tras = await detalle().expect(200);
     expect(tras.body).toMatchObject({
       estado: 'pendiente',
-      reprogramable: false,
-      reprogramableHasta: null,
-      motivoNoReprogramable:
-        'Esta reserva ya no se puede cambiar porque está pendiente.',
+      reprogramable: true,
+      reprogramableHasta: NUEVO_INICIO.toISOString(),
+      motivoNoReprogramable: null,
     });
-    await reprogramar().expect(409);
+    // El mismo cuerpo ya no cambia nada: 400, no un 409 engañoso.
+    const repetido = await reprogramar().expect(400);
+    expect(repetido.body.message).toContain('No hay cambios');
+    await reprogramar('r1', 'c1', {
+      inicio: '2026-11-12T10:00:00-06:00',
+    }).expect(200);
   });
 });
