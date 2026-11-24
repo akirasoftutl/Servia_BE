@@ -37,10 +37,14 @@ export class NegociosPublicosService {
       await this.validarCategoria(filtro.categoriaId);
     const negocios = this.firebase.firestore().collection('negocios');
     // RN-10, RN-11 y T10: visible es la fuente de verdad del listado.
-    let consulta = negocios
-      .where('visible', '==', true)
-      .orderBy('nombre')
-      .orderBy(FieldPath.documentId());
+    const recientes = filtro.orden === 'recientes';
+    // HU-C21: el desempate por id va en el mismo sentido que el último campo.
+    let consulta = negocios.where('visible', '==', true);
+    consulta = recientes
+      ? consulta
+          .orderBy('creadoEn', 'desc')
+          .orderBy(FieldPath.documentId(), 'desc')
+      : consulta.orderBy('nombre').orderBy(FieldPath.documentId());
 
     if (filtro.categoriaId !== undefined) {
       consulta = consulta.where('categoriaId', '==', filtro.categoriaId);
@@ -57,7 +61,9 @@ export class NegociosPublicosService {
       if (
         !cursor.exists ||
         cursor.data()?.visible !== true ||
-        typeof cursor.data()?.nombre !== 'string'
+        (recientes
+          ? cursor.data()?.creadoEn == null
+          : typeof cursor.data()?.nombre !== 'string')
       ) {
         throw new BadRequestException(
           'El cursor no corresponde a un negocio visible existente.',

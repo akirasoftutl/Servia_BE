@@ -99,4 +99,27 @@ describe('MVP-14 C6 y F1: parámetros de búsqueda', () => {
     );
     expect(errores[0].constraints).toHaveProperty('whitelistValidation');
   });
+  it('HU-C21 no pide orden por omisión', async () => {
+    const dto = plainToInstance(ListarNegociosDto, {});
+    expect(dto.orden).toBeUndefined();
+    expect(await validate(dto)).toEqual([]);
+  });
+  it.each(['nombre', 'recientes'])('HU-C21 acepta orden %s', async (orden) => {
+    expect(
+      await validate(plainToInstance(ListarNegociosDto, { orden })),
+    ).toEqual([]);
+  });
+  it.each(['precio', '', 'NOMBRE', 'recientes,nombre', 123])(
+    'HU-C21 rechaza orden %s con mensaje en español',
+    async (orden) => {
+      const errores = await validate(
+        plainToInstance(ListarNegociosDto, { orden }),
+      );
+      expect(errores).toHaveLength(1);
+      expect(errores[0].property).toBe('orden');
+      expect(Object.values(errores[0].constraints ?? {})).toContain(
+        'El orden debe ser nombre o recientes.',
+      );
+    },
+  );
 });

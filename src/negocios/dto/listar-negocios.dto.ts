@@ -2,6 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsByteLength,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -12,6 +13,9 @@ import {
   MinLength,
   Min,
 } from 'class-validator';
+
+export const ORDENES_NEGOCIOS = ['nombre', 'recientes'] as const;
+export type OrdenNegocios = (typeof ORDENES_NEGOCIOS)[number];
 
 export class ListarNegociosDto {
   @ApiPropertyOptional({
@@ -45,6 +49,16 @@ export class ListarNegociosDto {
       'La categoría debe ser un id válido, sin diagonales (/) ni nombres reservados.',
   })
   categoriaId?: string;
+
+  @ApiPropertyOptional({
+    enum: ORDENES_NEGOCIOS,
+    default: 'nombre',
+    description:
+      'Orden de la lista (HU-C21): nombre es de la A a la Z; recientes muestra primero los negocios registrados más recientemente. El cursor solo sirve con el mismo orden con el que se obtuvo.',
+  })
+  @IsOptional()
+  @IsIn(ORDENES_NEGOCIOS, { message: 'El orden debe ser nombre o recientes.' })
+  orden?: OrdenNegocios;
 
   @ApiPropertyOptional({
     type: 'integer',
