@@ -39,3 +39,12 @@ export class RespuestaNegociosDto {
   })
   siguiente!: string | null;
 }
+
+export class RespuestaNegociosDestacadosDto {
+  @ApiProperty({
+    type: [NegocioPublicoDto],
+    description:
+      'Hasta 10 negocios visibles, del que tiene más reservas Completadas en los últimos 30 días al que tiene menos; [] si ninguno tiene.',
+  })
+  items!: NegocioPublicoDto[];
+}
