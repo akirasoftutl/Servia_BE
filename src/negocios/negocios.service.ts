@@ -58,6 +58,10 @@ import {
 } from '../comun/imagenes/fotos-imagen.util.js';
 import { MAX_FOTOS_GALERIA, normalizarFotos } from './fotos.util.js';
 import {
+  normalizarImagenesServicio,
+  rutasDeImagenesServicio,
+} from './imagenes-servicio.util.js';
+import {
   calcularPeriodoBloqueoUtc,
   fechaAUtcDate,
 } from './bloqueos-tiempo.util.js';
@@ -626,6 +630,7 @@ export class NegociosService {
       precio: Number(data.precio ?? 0),
       duracionMin: Number(data.duracionMin ?? 0),
       activo: Boolean(data.activo ?? true),
+      imagenes: normalizarImagenesServicio(data.imagenes),
       tuvoReservas: Boolean(data.tuvoReservas ?? false),
       creadoEn: this.formatearFechaIso(data.creadoEn),
       actualizadoEn: this.formatearFechaIso(data.actualizadoEn),
@@ -720,6 +725,7 @@ export class NegociosService {
         precio: nuevoPrecio,
         duracionMin: nuevaDuracion,
         activo: estaActivo,
+        imagenes: normalizarImagenesServicio(servicioData.imagenes),
         tuvoReservas: Boolean(servicioData.tuvoReservas ?? false),
         creadoEn: this.formatearFechaIso(servicioData.creadoEn),
         actualizadoEn: ahora.toISOString(),
@@ -819,6 +825,7 @@ export class NegociosService {
         precio: Number(servicioData.precio ?? 0),
         duracionMin: Number(servicioData.duracionMin ?? 0),
         activo: nuevoActivo,
+        imagenes: normalizarImagenesServicio(servicioData.imagenes),
         tuvoReservas: Boolean(servicioData.tuvoReservas ?? false),
         serviciosActivos: metadatos.serviciosActivos,
         visible: metadatos.visible,
@@ -843,7 +850,9 @@ export class NegociosService {
     const negocioRef = db.collection('negocios').doc(uid);
     const servicioRef = negocioRef.collection('servicios').doc(servicioId);
 
-    return db.runTransaction(async (transaction) => {
+    let rutasImagenes: string[] = [];
+
+    const resultado = await db.runTransaction(async (transaction) => {
       const negocioSnap = await transaction.get(negocioRef);
 
       if (!negocioSnap.exists) {
@@ -869,6 +878,21 @@ export class NegociosService {
       if (servicioData.tuvoReservas === true) {
         throw new ConflictException(
           'Este servicio ya tuvo reservas. Desactívalo en lugar de eliminarlo.',
+        );
+      }
+
+      // Los archivos de sus imágenes se borran de Supabase después de eliminar
+      // el servicio (HU-N27). Con imágenes y sin Supabase responde 503 antes de
+      // borrar nada, para no dejar archivos sin dueño.
+      const imagenes = normalizarImagenesServicio(servicioData.imagenes);
+      rutasImagenes = [];
+      if (imagenes.length > 0) {
+        const storage = this.supabaseRequerido();
+        rutasImagenes = rutasDeImagenesServicio(
+          imagenes,
+          uid,
+          servicioId,
+          (url) => storage.rutaDesdeUrl(url),
         );
       }
 
@@ -914,6 +938,11 @@ export class NegociosService {
         visible: metadatos.visible,
       };
     });
+
+    for (const ruta of rutasImagenes) {
+      await this.supabase?.borrar(ruta);
+    }
+    return resultado;
   }
 
   /**
@@ -1071,6 +1100,7 @@ export class NegociosService {
         precio: Number(data.precio ?? 0),
         duracionMin: Number(data.duracionMin ?? 0),
         activo: Boolean(data.activo ?? true),
+        imagenes: normalizarImagenesServicio(data.imagenes),
       };
     });
 
@@ -1521,6 +1551,7 @@ export class NegociosService {
           nombre: (data.nombre as string | undefined) ?? '',
           precio: Number(data.precio ?? 0),
           duracionMin: Number(data.duracionMin ?? 0),
+          imagenes: normalizarImagenesServicio(data.imagenes),
         };
       },
     );
@@ -1580,6 +1611,7 @@ export class NegociosService {
       descripcion: (data.descripcion as string | undefined) ?? '',
       precio: Number(data.precio ?? 0),
       duracionMin: Number(data.duracionMin ?? 0),
+      imagenes: normalizarImagenesServicio(data.imagenes),
     };
   }
 

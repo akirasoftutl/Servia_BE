@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { posix } from 'node:path';
 import { FieldValue } from 'firebase-admin/firestore';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import {
@@ -9,6 +8,7 @@ import {
   validarFoto,
   type ArchivoSubido,
 } from '../comun/imagenes/fotos-imagen.util.js';
+import { esRutaDentroDeCarpeta } from '../comun/imagenes/ruta-segura.util.js';
 import { SupabaseService } from '../comun/supabase/supabase.service.js';
 import type { FotoDto } from '../negocios/dto/fotos.dto.js';
 import { normalizarFoto } from '../negocios/fotos.util.js';
@@ -95,7 +95,11 @@ export class FotoPerfilService {
     const url = normalizarFoto(foto)?.url;
     if (!url) return;
     const ruta = this.supabase.rutaDesdeUrl(url);
-    if (!ruta || !esRutaDeCliente(ruta, uid)) return;
+    if (
+      !ruta ||
+      !esRutaDentroDeCarpeta(ruta, `${CARPETA_FOTOS_CLIENTE}/${uid}/`)
+    )
+      return;
     await this.supabase.borrar(ruta);
   }
 
@@ -122,19 +126,4 @@ export class FotoPerfilService {
       }
     });
   }
-}
-
-/**
- * La ruta ya viene decodificada de la URL, así que `..%2f` llega como `../`.
- * Se rechaza cualquier truco de recorrido (segmentos `.`/`..`, `//`, `\\`,
- * caracteres de control o `%2e`/`%2f`/`%5c` sobrevivientes de una doble
- * codificación) y se exige que la ruta ya esté normalizada y dentro de
- * `clientes/{uid}/`.
- */
-function esRutaDeCliente(ruta: string, uid: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  if (/[\\\u0000-\u001f\u007f]|\/\/|%(2e|2f|5c)/i.test(ruta)) return false;
-  if (ruta.split('/').some((s) => s === '.' || s === '..')) return false;
-  if (posix.normalize(ruta) !== ruta) return false;
-  return ruta.startsWith(`${CARPETA_FOTOS_CLIENTE}/${uid}/`);
 }

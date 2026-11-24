@@ -1,6 +1,6 @@
 # Supabase Storage en Servia
 
-Las fotos de los negocios y la foto de perfil de los clientes se guardan en un bucket de **Supabase Storage**. Firebase se sigue usando para Authentication, Firestore y Cloud Messaging; solo cambió el almacenamiento de archivos.
+Las fotos de los negocios, las imágenes de cada servicio y la foto de perfil de los clientes se guardan en un bucket de **Supabase Storage**. Firebase se sigue usando para Authentication, Firestore y Cloud Messaging; solo cambió el almacenamiento de archivos.
 
 ## Crear el bucket
 
@@ -28,8 +28,9 @@ SUPABASE_STORAGE_BUCKET=fotos-negocios
 
 - Ruta de las fotos del negocio: `negocios/{uid}/{fotoId}.{ext}` (`jpg`, `png` o `webp`).
 - Ruta de la foto de perfil del cliente (HU-C11): `clientes/{uid}/{fotoId}.{ext}`, en el mismo bucket y sin variables nuevas. Una por cliente: `POST /usuarios/yo/foto` reemplaza y borra la anterior, `DELETE /usuarios/yo/foto` la quita (204, idempotente).
-- URL pública: `https://<project-ref>.supabase.co/storage/v1/object/public/{bucket}/negocios/{uid}/{fotoId}.{ext}` (o `clientes/...`).
-- En Firestore solo se guarda `{ id, url }` (`negocios/{id}.fotos` y `usuarios/{uid}.foto`); la ruta interna no se expone.
+- Ruta de las imágenes de un servicio (HU-N27, T18): `negocios/{uid}/servicios/{servicioId}/{imagenId}.{ext}`, en el mismo bucket y sin variables nuevas. Hasta 3 por servicio (tope por confirmar con el PO): `POST /negocios/mio/servicios/{servicioId}/imagenes` sube una (campo `archivo`, mismas validaciones que las fotos del negocio: JPEG, PNG o WebP reales, 5 MB, sin EXIF), `DELETE /negocios/mio/servicios/{servicioId}/imagenes/{imagenId}` la quita (204). Eliminar el servicio borra todos sus archivos; desactivarlo no.
+- URL pública: `https://<project-ref>.supabase.co/storage/v1/object/public/{bucket}/negocios/{uid}/{fotoId}.{ext}` (o `clientes/...`, o `negocios/{uid}/servicios/...`).
+- En Firestore solo se guarda `{ id, url }` (`negocios/{id}.fotos`, `negocios/{id}/servicios/{servicioId}.imagenes` y `usuarios/{uid}.foto`); la ruta interna no se expone.
 - Al reemplazar la portada o borrar una foto, la API elimina el archivo con la service role key.
 
 ## Probar
@@ -55,6 +56,16 @@ curl -X POST http://localhost:3000/usuarios/yo/foto \
   -F "archivo=@foto.jpg"
 curl -X DELETE http://localhost:3000/usuarios/yo/foto \
   -H "Authorization: Bearer <ID token de un cliente>"
+```
+
+Imagen de un servicio:
+
+```bash
+curl -X POST http://localhost:3000/negocios/mio/servicios/<servicioId>/imagenes \
+  -H "Authorization: Bearer <ID token de un negocio>" \
+  -F "archivo=@foto.jpg"
+curl -X DELETE http://localhost:3000/negocios/mio/servicios/<servicioId>/imagenes/<imagenId> \
+  -H "Authorization: Bearer <ID token de un negocio>"
 ```
 
 Si la imagen devuelve 400/403 al abrirla, revisa que el bucket esté marcado como **Public**.

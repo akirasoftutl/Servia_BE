@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { FotoDto } from './fotos.dto.js';
+import { MAX_IMAGENES_SERVICIO } from '../imagenes-servicio.util.js';
 
 export class RespuestaServicioDto {
   @ApiProperty({
@@ -36,6 +38,13 @@ export class RespuestaServicioDto {
     example: true,
   })
   activo!: boolean;
+
+  @ApiProperty({
+    description: `Imágenes del servicio en orden de subida (máximo ${MAX_IMAGENES_SERVICIO}, por confirmar con el PO). [] si no tiene (HU-N27, HU-C32)`,
+    type: [FotoDto],
+    example: [],
+  })
+  imagenes!: FotoDto[];
 
   @ApiPropertyOptional({
     description: 'Indica si el servicio ha tenido reservas en su historial (RN-23, D6)',

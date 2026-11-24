@@ -88,6 +88,8 @@ import {
   MAX_FOTO_BYTES,
   type ArchivoSubido,
 } from '../comun/imagenes/fotos-imagen.util.js';
+import { ImagenesServicioService } from './imagenes-servicio.service.js';
+import { MAX_IMAGENES_SERVICIO } from './imagenes-servicio.util.js';
 import { NegociosService } from './negocios.service.js';
 import { ResumenNegocioService } from './resumen-negocio.service.js';
 
@@ -101,6 +103,7 @@ export class NegociosController {
     private readonly disponibilidadService: DisponibilidadService,
     private readonly resumenNegocioService: ResumenNegocioService,
     private readonly mapaEstaticoService: MapaEstaticoService,
+    private readonly imagenesServicioService: ImagenesServicioService,
   ) {}
 
   @Get('mio')
@@ -278,6 +281,115 @@ export class NegociosController {
     @Param('fotoId') fotoId: string,
   ): Promise<void> {
     return this.negociosService.eliminarFoto(usuario, fotoId);
+  }
+
+  @Post('mio/servicios/:servicioId/imagenes')
+  @SoloNegocio()
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(
+    FileInterceptor('archivo', {
+      limits: { fileSize: MAX_FOTO_BYTES, files: 1 },
+    }),
+  )
+  @UseFilters(FiltroFotoDemasiadoGrande)
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    description: 'Imagen del servicio. El campo archivo es obligatorio.',
+    schema: {
+      type: 'object',
+      required: ['archivo'],
+      properties: {
+        archivo: {
+          type: 'string',
+          format: 'binary',
+          description: 'Imagen JPEG, PNG o WebP de hasta 5 MB.',
+        },
+      },
+    },
+  })
+  @ApiOperation({
+    summary: 'Subir una imagen a un servicio del negocio propio',
+    description: `Agrega una imagen al servicio indicado (HU-N27). Valida el contenido real (JPEG, PNG o WebP), el tamaño máximo de 5 MB y quita los metadatos EXIF; guarda el archivo en Supabase Storage en negocios/{uid}/servicios/{servicioId}/{imagenId}.{ext} y anota { id, url } en imagenes del servicio. Cada servicio admite hasta ${MAX_IMAGENES_SERVICIO} imágenes (tope por confirmar con el PO); la siguiente responde 409 sin escribir nada. Un servicio inactivo también admite imágenes. El servicio se busca solo entre los del negocio del token: uno de otro negocio responde 404 (RN-15). Solo la API escribe en Storage (T3).`,
+  })
+  @ApiParam({
+    name: 'servicioId',
+    description: 'ID del servicio del negocio propio',
+    example: 'srv_123abc',
+  })
+  @ApiCreatedResponse({
+    description: 'Imagen subida exitosamente.',
+    type: FotoDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      '400: Falta el archivo o no es una imagen JPEG, PNG o WebP válida.',
+  })
+  @ApiPayloadTooLargeResponse({
+    description: '413: La foto supera el tamaño máximo de 5 MB.',
+  })
+  @ApiNotFoundResponse({
+    description: '404: El servicio no existe en el negocio autenticado.',
+  })
+  @ApiConflictResponse({
+    description: `409: El servicio ya tiene ${MAX_IMAGENES_SERVICIO} imágenes. Elimina una antes de subir otra.`,
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiServiceUnavailableResponse({
+    description: '503: Supabase Storage no está configurado en el servidor.',
+  })
+  async subirImagenServicio(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('servicioId') servicioId: string,
+    @UploadedFile() archivo?: ArchivoSubido,
+  ): Promise<FotoDto> {
+    return this.imagenesServicioService.subir(usuario, servicioId, archivo);
+  }
+
+  @Delete('mio/servicios/:servicioId/imagenes/:imagenId')
+  @SoloNegocio()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Quitar una imagen de un servicio del negocio propio',
+    description:
+      'Quita la imagen del servicio y borra el archivo de Supabase Storage (HU-N27). Si el servicio o la imagen no existen en el negocio del token responde 404; nunca se toca el servicio de otro negocio (RN-15).',
+  })
+  @ApiParam({
+    name: 'servicioId',
+    description: 'ID del servicio del negocio propio',
+    example: 'srv_123abc',
+  })
+  @ApiParam({
+    name: 'imagenId',
+    description: 'Identificador de la imagen devuelto al subirla',
+    example: '9f4c2a1e-7b3d-4c8a-9e2f-1a2b3c4d5e6f',
+  })
+  @ApiNoContentResponse({ description: '204: Imagen eliminada.' })
+  @ApiNotFoundResponse({
+    description:
+      '404: El servicio o la imagen no existen en el negocio autenticado.',
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta token de sesión o token inválido.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: La cuenta autenticada no es de tipo negocio (RN-07) o el negocio está desactivado (RN-08).',
+  })
+  @ApiServiceUnavailableResponse({
+    description: '503: Supabase Storage no está configurado en el servidor.',
+  })
+  async eliminarImagenServicio(
+    @UsuarioActual() usuario: UsuarioAutenticado | undefined,
+    @Param('servicioId') servicioId: string,
+    @Param('imagenId') imagenId: string,
+  ): Promise<void> {
+    return this.imagenesServicioService.eliminar(usuario, servicioId, imagenId);
   }
 
   @Get('mio/servicios/:id')

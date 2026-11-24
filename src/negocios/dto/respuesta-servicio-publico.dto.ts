@@ -1,4 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { FotoDto } from './fotos.dto.js';
+import { MAX_IMAGENES_SERVICIO } from '../imagenes-servicio.util.js';
 
 export class RespuestaServicioPublicoDto {
   @ApiProperty({
@@ -24,6 +26,13 @@ export class RespuestaServicioPublicoDto {
     example: 30,
   })
   duracionMin!: number;
+
+  @ApiProperty({
+    description: `Imágenes del servicio en orden de subida (máximo ${MAX_IMAGENES_SERVICIO}, por confirmar con el PO). [] si no tiene (HU-N27, HU-C32)`,
+    type: [FotoDto],
+    example: [],
+  })
+  imagenes!: FotoDto[];
 }
 
 export class RespuestaDetalleServicioPublicoDto extends RespuestaServicioPublicoDto {
