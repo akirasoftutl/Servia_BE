@@ -608,11 +608,12 @@ describe('ReservasClienteService.reprogramar (HU-C71 a HU-C73)', () => {
   describe('reserva Pendiente (decisión T18)', () => {
     const PENDIENTE = {
       estado: 'pendiente',
-      // Distinto de min(ahora + 2 h, nuevo inicio) para probar que se recalcula.
+      // Plazo original a 30 min: reprogramar no puede alargarlo (RN-57, T18).
       venceEn: new Date(AHORA.getTime() + 30 * 60 * 1000),
     };
+    const VENCE_ORIGINAL = new Date('2026-11-09T15:30:00.000Z');
 
-    it('Pendiente a nuevo horario: sigue Pendiente, recalcula venceEn y libera el horario anterior', async () => {
+    it('Pendiente a nuevo horario: sigue Pendiente, conserva el venceEn original y libera el horario anterior', async () => {
       const { db, servicio, disponibilidad, avisarReservaReprogramada } =
         prepararConfirmada(PENDIENTE);
 
@@ -623,12 +624,12 @@ describe('ReservasClienteService.reprogramar (HU-C71 a HU-C73)', () => {
       expect(respuesta).toMatchObject({
         estado: 'pendiente',
         inicio: NUEVO_INICIO_UTC.toISOString(),
-        venceEn: '2026-11-09T17:00:00.000Z',
+        venceEn: VENCE_ORIGINAL.toISOString(),
       });
       expect(db.almacen.get('reservas/r1')).toMatchObject({
         estado: 'pendiente',
         inicio: NUEVO_INICIO_UTC,
-        venceEn: new Date('2026-11-09T17:00:00.000Z'),
+        venceEn: VENCE_ORIGINAL,
         reprogramadaEn: AHORA,
       });
       expect(avisarReservaReprogramada).toHaveBeenCalledOnce();
@@ -643,9 +644,81 @@ describe('ReservasClienteService.reprogramar (HU-C71 a HU-C73)', () => {
       );
     });
 
-    it('Pendiente: venceEn no pasa del nuevo inicio si la cita queda a menos de 2 horas', async () => {
+    it('Pendiente: venceEn = min(venceEn original, nuevo inicio) si la cita nueva llega antes del plazo', async () => {
+      const { db, servicio } = prepararConfirmada({
+        ...PENDIENTE,
+        venceEn: new Date(AHORA.getTime() + 100 * 60 * 1000),
+      });
+      // 10:30 en México = 16:30 UTC; el plazo original vence a las 16:40 UTC.
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: '2026-11-09T10:30:00-06:00',
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        estado: 'pendiente',
+        venceEn: new Date('2026-11-09T16:30:00.000Z'),
+      });
+    });
+
+    it('Pendiente: reprogramaciones repetidas nunca extienden venceEn', async () => {
       const { db, servicio } = prepararConfirmada(PENDIENTE);
-      // 10:30 en México = 16:30 UTC, antes de ahora + 2 h (17:00 UTC).
+      const textos = [
+        '2026-11-11T10:00:00-06:00',
+        '2026-11-12T10:00:00-06:00',
+        '2026-11-10T11:00:00-06:00',
+      ];
+      for (const [i, inicio] of textos.entries()) {
+        // Pasa el tiempo, pero siempre dentro del plazo original (15:30 UTC).
+        vi.setSystemTime(new Date(AHORA.getTime() + i * 5 * 60 * 1000));
+        await servicio.reprogramar(cliente(), 'r1', { inicio });
+        expect(db.almacen.get('reservas/r1')).toMatchObject({
+          estado: 'pendiente',
+          venceEn: VENCE_ORIGINAL,
+        });
+      }
+    });
+
+    it('Pendiente ya vencida no es reprogramable: no hay venceEn en el pasado que acotar', async () => {
+      const { db, servicio } = prepararConfirmada({
+        estado: 'pendiente',
+        venceEn: new Date(AHORA.getTime() - 1),
+      });
+      const original = { ...db.almacen.get('reservas/r1') };
+      await expect(
+        servicio.reprogramar(cliente(), 'r1', {
+          inicio: NUEVO_INICIO_TEXTO,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(db.almacen.get('reservas/r1')).toEqual(original);
+    });
+
+    it('Confirmada a Pendiente: venceEn = min(ahora + 2 h, nuevo inicio), es solicitud nueva', async () => {
+      const { db, servicio } = prepararConfirmada({
+        venceEn: new Date(AHORA.getTime() - 60 * 60 * 1000),
+      });
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: NUEVO_INICIO_TEXTO,
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        estado: 'pendiente',
+        venceEn: new Date('2026-11-09T17:00:00.000Z'),
+      });
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: '2026-11-11T10:30:00-06:00',
+      });
+      // Ahora es Pendiente: ya no se alarga aunque pase por «ahora + 2 h».
+      vi.setSystemTime(new Date(AHORA.getTime() + 60 * 60 * 1000));
+      await servicio.reprogramar(cliente(), 'r1', {
+        inicio: '2026-11-12T10:00:00-06:00',
+      });
+      expect(db.almacen.get('reservas/r1')).toMatchObject({
+        venceEn: new Date('2026-11-09T17:00:00.000Z'),
+      });
+    });
+
+    it('Confirmada a Pendiente: venceEn no pasa del nuevo inicio si la cita queda a menos de 2 horas', async () => {
+      const { db, servicio } = prepararConfirmada({
+        inicio: new Date(AHORA.getTime() + 25 * 60 * 60 * 1000),
+      });
       await servicio.reprogramar(cliente(), 'r1', {
         inicio: '2026-11-09T10:30:00-06:00',
       });

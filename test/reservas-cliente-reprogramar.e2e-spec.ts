@@ -21,6 +21,7 @@ const DIA = { abre: '09:00', cierra: '18:00' };
 describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () => {
   let app: INestApplication;
   let db: FirestoreEnMemoria;
+  const sendEachForMulticast = vi.fn();
 
   beforeAll(async () => {
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
@@ -38,11 +39,7 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
         }),
         firestore: () => db,
         messaging: () => ({
-          sendEachForMulticast: vi.fn().mockResolvedValue({
-            successCount: 0,
-            failureCount: 0,
-            responses: [],
-          }),
+          sendEachForMulticast,
         }),
       })
       .compile();
@@ -61,6 +58,11 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(AHORA);
+    sendEachForMulticast.mockReset().mockResolvedValue({
+      successCount: 0,
+      failureCount: 0,
+      responses: [],
+    });
     db = new FirestoreEnMemoria();
     db.sembrar('negocios/n1', {
       nombre: 'Salón',
@@ -268,24 +270,67 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
     expect(db.documentos('notificaciones')).toHaveLength(0);
   });
 
-  it('C4: reprograma una Pendiente no vencida: sigue Pendiente y recalcula venceEn (T18, RN-57)', async () => {
-    cambiarReserva({
-      estado: 'pendiente',
-      venceEn: new Date(AHORA.getTime() + 30 * 60 * 1000),
-    });
+  it('C4: reprograma una Pendiente no vencida: sigue Pendiente y conserva venceEn, sin alargarlo (T18, RN-57)', async () => {
+    const venceEn = new Date(AHORA.getTime() + 30 * 60 * 1000);
+    cambiarReserva({ estado: 'pendiente', venceEn });
     const respuesta = await reprogramar().expect(200);
     expect(respuesta.body).toMatchObject({
       estado: 'pendiente',
       inicio: NUEVO_INICIO.toISOString(),
-      venceEn: new Date(AHORA.getTime() + 2 * HORA_MS).toISOString(),
+      venceEn: venceEn.toISOString(),
     });
     expect(db.almacen.get('reservas/r1')).toMatchObject({
       estado: 'pendiente',
       inicio: NUEVO_INICIO,
-      venceEn: new Date(AHORA.getTime() + 2 * HORA_MS),
+      venceEn,
     });
     expect(db.documentos('notificaciones')).toHaveLength(1);
   });
+
+  it('C4: reprogramar una Pendiente dos veces nunca extiende venceEn', async () => {
+    const venceEn = new Date(AHORA.getTime() + 30 * 60 * 1000);
+    cambiarReserva({ estado: 'pendiente', venceEn });
+    await reprogramar().expect(200);
+    vi.setSystemTime(new Date(AHORA.getTime() + 10 * 60 * 1000));
+    const respuesta = await reprogramar('r1', 'c1', {
+      inicio: '2026-11-12T10:00:00-06:00',
+    }).expect(200);
+    expect(respuesta.body.venceEn).toBe(venceEn.toISOString());
+    expect(db.almacen.get('reservas/r1')).toMatchObject({ venceEn });
+  });
+
+  it('C4: una Confirmada que pasa a Pendiente recibe venceEn = min(ahora + 2 h, nuevo inicio)', async () => {
+    const respuesta = await reprogramar().expect(200);
+    expect(respuesta.body.venceEn).toBe(
+      new Date(AHORA.getTime() + 2 * HORA_MS).toISOString(),
+    );
+  });
+
+  it.each([
+    ['apagada', false, 0],
+    ['activa', true, 1],
+  ])(
+    'C6: con nuevaSolicitud %s la bandeja siempre se crea y se mandan %i push (D9, T15)',
+    async (_caso, nuevaSolicitud, pushes) => {
+      db.sembrar('usuarios/n1/tokens/t1', {
+        token: 'fcm-web',
+        activo: true,
+        plataforma: 'web',
+      });
+      db.sembrar('usuarios/n1/preferencias/notificaciones', {
+        nuevaSolicitud,
+        reservaCancelada: true,
+      });
+      await reprogramar().expect(200);
+      const avisos = db.documentos('notificaciones');
+      expect(avisos).toHaveLength(1);
+      expect(avisos[0].datos).toMatchObject({
+        uid: 'n1',
+        tipo: 'RESERVA_REPROGRAMADA',
+      });
+      expect(sendEachForMulticast).toHaveBeenCalledTimes(pushes);
+    },
+  );
 
   it('C4: una Pendiente puede moverse sobre su propio horario y cambiar de servicio', async () => {
     cambiarReserva({ estado: 'pendiente' });
