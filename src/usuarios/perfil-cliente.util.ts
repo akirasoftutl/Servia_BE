@@ -22,6 +22,11 @@ export function validarPerfilCliente(
     );
   }
 
+  // HU-C14: la baja ya empezó; solo DELETE /usuarios/yo puede terminarla.
+  if (datos.eliminandoEn != null) {
+    throw new ForbiddenException('La cuenta se está eliminando.');
+  }
+
   // Defensa adicional al claim del token: el documento debe ser de cliente (RN-09).
   if (datos.tipo !== undefined && datos.tipo !== 'cliente') {
     throw new ForbiddenException(

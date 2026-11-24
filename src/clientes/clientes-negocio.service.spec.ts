@@ -152,7 +152,7 @@ describe('Clientes del negocio BE#90', () => {
     });
     expect(lecturas[0].campos).toEqual(['clienteUid', 'estado', 'inicio']);
     expect(getAll).toHaveBeenCalledWith('c1', {
-      fieldMask: ['nombre', 'telefono', 'correo'],
+      fieldMask: ['nombre', 'telefono', 'correo', 'eliminandoEn'],
     });
   });
   it('C1: Completadas se cuentan solo con ese estado (RN-51)', async () => {
@@ -351,12 +351,15 @@ describe('Clientes del negocio BE#90', () => {
       telefono: '123',
       correo: 'a@example.test',
     });
+    // HU-C14: el documento borrado es una cuenta eliminada (RN-46).
     expect(r.items[1]).toMatchObject({
-      nombre: '',
+      nombre: 'Cliente eliminado',
       telefono: null,
       correo: null,
     });
-    expect((await servicio.historial(usuario, 'c2')).cliente.nombre).toBe('');
+    expect((await servicio.historial(usuario, 'c2')).cliente.nombre).toBe(
+      'Cliente eliminado',
+    );
   });
   it('C6: acepta 5000, rechaza 5001 en español sin leer más de 5000 reservas ni usuarios en el rechazo', async () => {
     expect(

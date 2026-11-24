@@ -39,7 +39,7 @@ export class ClientesNegocioController {
   @ApiOperation({
     summary: 'Listar los clientes de mi negocio (HU-N62, T14)',
     description:
-      'Solo clientes que reservaron con el negocio del token (RN-46). Orden por ultimaReserva descendente y clienteUid ascendente. Contacto actual aun si la cuenta está desactivada; documento borrado: nombre vacío y contacto null. Consulta proyectada y contactos en lote, máximo 5000 reservas. Completadas vale 0 hasta BE#88; canceladas solo cuenta Canceladas y ultimaReserva puede ser futura.',
+      'Solo clientes que reservaron con el negocio del token (RN-46). Orden por ultimaReserva descendente y clienteUid ascendente. Contacto actual aun si la cuenta está desactivada; documento borrado (el cliente eliminó su cuenta, HU-C14): nombre «Cliente eliminado» y contacto null. Consulta proyectada y contactos en lote, máximo 5000 reservas. Completadas vale 0 hasta BE#88; canceladas solo cuenta Canceladas y ultimaReserva puede ser futura.',
   })
   @ApiOkResponse({ type: RespuestaClientesNegocioDto })
   @ApiBadRequestResponse({

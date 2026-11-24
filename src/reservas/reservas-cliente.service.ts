@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -621,6 +622,20 @@ export class ReservasClienteService {
 
     const { creada, servicioNombre } = await db
       .runTransaction(async (tx) => {
+        // HU-C14: la baja de la cuenta marca usuarios/{uid} en su propia
+        // transacción; al leerlo aquí, una reserva nueva y la baja no pueden
+        // confirmarse las dos (Firestore reintenta la que leyó el perfil viejo).
+        const perfil = await tx.get(db.collection('usuarios').doc(clienteUid));
+        if (!perfil.exists) {
+          throw new ForbiddenException(
+            'Tu cuenta ya no existe y no puede crear reservas.',
+          );
+        }
+        if (perfil.data()?.eliminandoEn != null) {
+          throw new ForbiddenException(
+            'Tu cuenta se está eliminando y ya no puede crear reservas.',
+          );
+        }
         const ahora = new Date();
         const { servicioRef, servicio, fin } =
           await this.disponibilidad.comprobarInicioEnTransaccion(

@@ -291,7 +291,11 @@ describe('ReservasNegocioService (MVP-22)', () => {
     );
 
     const item = (await servicio.listar(usuario, dto())).items[0];
-    expect(item.cliente).toEqual({ nombre: '', telefono: null });
+    // HU-C14: sin documento en usuarios, el cliente eliminó su cuenta.
+    expect(item.cliente).toEqual({
+      nombre: 'Cliente eliminado',
+      telefono: null,
+    });
     expect(item.servicio).toEqual({
       id: '',
       nombre: '',
@@ -878,7 +882,7 @@ describe('obtenerDetalle (MVP-23)', () => {
     expect(detalle.venceEn).toBe('2026-11-02T14:00:00.000Z');
   });
 
-  it('devuelve cliente con campos vacíos y responde 200 si el cliente no existe en usuarios', async () => {
+  it('devuelve «Cliente eliminado» y responde 200 si el cliente ya no existe en usuarios (HU-C14, RN-46)', async () => {
     const { servicio } = preparar(
       [
         reserva('res-sin-cliente', {
@@ -891,7 +895,7 @@ describe('obtenerDetalle (MVP-23)', () => {
     const detalle = await servicio.obtenerDetalle(usuario, 'res-sin-cliente');
 
     expect(detalle.cliente).toEqual({
-      nombre: '',
+      nombre: 'Cliente eliminado',
       telefono: null,
       correo: null,
     });
@@ -1116,7 +1120,9 @@ describe('ReservasNegocioService (MVP-24)', () => {
       UnauthorizedException,
     );
     await expect(
-      servicio.rechazar(undefined, 'res-1', { motivo: 'No hay personal disponible.' }),
+      servicio.rechazar(undefined, 'res-1', {
+        motivo: 'No hay personal disponible.',
+      }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(actualizaciones).toHaveLength(0);
   });
@@ -1129,7 +1135,9 @@ describe('ReservasNegocioService (MVP-24)', () => {
       status: 400,
     });
     await expect(
-      servicio.rechazar(usuario, '   ', { motivo: 'No hay personal disponible.' }),
+      servicio.rechazar(usuario, '   ', {
+        motivo: 'No hay personal disponible.',
+      }),
     ).rejects.toMatchObject({
       message: 'La reserva no es válida.',
       status: 400,
@@ -1149,7 +1157,9 @@ describe('ReservasNegocioService (MVP-24)', () => {
       status: 404,
     });
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
+      servicio.rechazar(usuario, 'res-1', {
+        motivo: 'No hay personal disponible.',
+      }),
     ).rejects.toMatchObject({
       message: 'Reserva no encontrada.',
       status: 404,
@@ -1180,7 +1190,9 @@ describe('ReservasNegocioService (MVP-24)', () => {
     });
 
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
+      servicio.rechazar(usuario, 'res-1', {
+        motivo: 'No hay personal disponible.',
+      }),
     ).rejects.toMatchObject({
       message: 'Reserva no encontrada.',
       status: 404,
@@ -1211,7 +1223,9 @@ describe('ReservasNegocioService (MVP-24)', () => {
     });
 
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
+      servicio.rechazar(usuario, 'res-1', {
+        motivo: 'No hay personal disponible.',
+      }),
     ).rejects.toMatchObject({
       message: 'La solicitud ya venció y no se puede aceptar ni rechazar.',
       status: 409,
@@ -1243,7 +1257,9 @@ describe('ReservasNegocioService (MVP-24)', () => {
       status: 409,
     });
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
+      servicio.rechazar(usuario, 'res-1', {
+        motivo: 'No hay personal disponible.',
+      }),
     ).rejects.toMatchObject({
       message: 'Solo se pueden aceptar o rechazar solicitudes pendientes.',
       status: 409,
@@ -1409,7 +1425,9 @@ describe('ReservasNegocioService (MVP-24)', () => {
     });
 
     await expect(
-      servicio.rechazar(usuario, 'res-1', { motivo: 'No hay personal disponible.' }),
+      servicio.rechazar(usuario, 'res-1', {
+        motivo: 'No hay personal disponible.',
+      }),
     ).rejects.toMatchObject({
       message: 'El horario elegido ya no está disponible. Elige otro horario.',
       status: 409,

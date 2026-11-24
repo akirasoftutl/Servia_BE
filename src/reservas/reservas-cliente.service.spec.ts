@@ -60,6 +60,15 @@ function preparar() {
     tuvoReservas: false,
   });
   db.sembrar('negocios/n1/horario/semana', HORARIO);
+  // Toda cuenta de cliente tiene su perfil en usuarios/{uid} (HU-C14: sin él,
+  // o en eliminación, no se pueden crear reservas).
+  for (const uid of ['c1', 'c2', 'c3']) {
+    db.sembrar(`usuarios/${uid}`, {
+      tipo: 'cliente',
+      nombre: uid,
+      activo: true,
+    });
+  }
   const firebase = { firestore: () => db } as unknown as FirebaseService;
   const disponibilidad = new DisponibilidadService(firebase);
   const avisarSolicitudRegistrada = vi.fn().mockResolvedValue(undefined);
@@ -131,6 +140,58 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
         actualizadaEn: AHORA,
       },
     ]);
+  });
+
+  it('HU-C14: rechaza con 403 la reserva de una cuenta que se está eliminando y no crea nada', async () => {
+    const { db, servicio, reservas, avisarNuevaSolicitud } = preparar();
+    db.sembrar('usuarios/c1', {
+      tipo: 'cliente',
+      nombre: 'Ana',
+      eliminandoEn: new Date(),
+    });
+
+    await expect(servicio.crear(cliente(), solicitud())).rejects.toMatchObject({
+      status: 403,
+      message: 'Tu cuenta se está eliminando y ya no puede crear reservas.',
+    });
+    expect(reservas()).toEqual([]);
+    expect(avisarNuevaSolicitud).not.toHaveBeenCalled();
+  });
+
+  it('HU-C14: rechaza con 403 si el perfil ya no existe (cuenta eliminada con token aún vigente)', async () => {
+    const { db, servicio, reservas } = preparar();
+    db.almacen.delete('usuarios/c1');
+
+    await expect(servicio.crear(cliente(), solicitud())).rejects.toMatchObject({
+      status: 403,
+    });
+    expect(reservas()).toEqual([]);
+  });
+
+  it('HU-C14: la marca de eliminación se escribe en una transacción que ya leyó la reserva: la creación concurrente no se cuela', async () => {
+    const { db, servicio, reservas } = preparar();
+    // Otra petición marca la cuenta justo después de que crear() leyó el perfil:
+    // la transacción detecta el cambio, reintenta y entonces rechaza.
+    const original = db.runTransaction.bind(db);
+    let marcada = false;
+    vi.spyOn(db, 'runTransaction').mockImplementation((operacion) =>
+      original(async (tx) => {
+        const resultado = await operacion(tx);
+        if (!marcada) {
+          marcada = true;
+          db.escribir('usuarios/c1', {
+            ...db.almacen.get('usuarios/c1'),
+            eliminandoEn: new Date(),
+          });
+        }
+        return resultado;
+      }),
+    );
+
+    await expect(servicio.crear(cliente(), solicitud())).rejects.toMatchObject({
+      status: 403,
+    });
+    expect(reservas()).toEqual([]);
   });
 
   it('la copia del servicio no cambia si después se edita el servicio', async () => {
@@ -339,7 +400,8 @@ describe('ReservasClienteService.crear (MVP-18)', () => {
   });
 
   it('responde 401 sin usuario y toma el cliente del token', async () => {
-    const { servicio, reservas } = preparar();
+    const { db, servicio, reservas } = preparar();
+    db.sembrar('usuarios/token-uid', { tipo: 'cliente', nombre: 'Token' });
     await expect(servicio.crear(undefined, solicitud())).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
