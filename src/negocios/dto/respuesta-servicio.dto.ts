@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CategoriaServicioAsignadaDto } from './categoria-servicio.dto.js';
 import { FotoDto } from './fotos.dto.js';
 import { MAX_IMAGENES_SERVICIO } from '../imagenes-servicio.util.js';
 
@@ -45,6 +46,24 @@ export class RespuestaServicioDto {
     example: [],
   })
   imagenes!: FotoDto[];
+
+  @ApiProperty({
+    description:
+      'Categoría del catálogo asignada al servicio (HU-N28); el nombre sale del catálogo al leer. null si no tiene (los servicios anteriores se leen así).',
+    type: CategoriaServicioAsignadaDto,
+    nullable: true,
+    example: { id: 'corte-caballero', nombre: 'Corte de caballero' },
+  })
+  categoriaServicio!: CategoriaServicioAsignadaDto | null;
+
+  @ApiProperty({
+    description:
+      'Categoría escrita por el negocio (HU-N34), hasta 40 caracteres. null si no tiene. Excluyente con `categoriaServicio`.',
+    type: String,
+    nullable: true,
+    example: null,
+  })
+  categoriaPersonalizada!: string | null;
 
   @ApiPropertyOptional({
     description: 'Indica si el servicio ha tenido reservas en su historial (RN-23, D6)',

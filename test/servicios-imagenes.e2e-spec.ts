@@ -364,6 +364,9 @@ describe('Imágenes de cada servicio por HTTP (HU-N27, HU-C32, T18)', () => {
           precio: 100,
           duracionMin: 30,
           imagenes: [],
+          // Aditivo (BE#120): sin categoría se lee como null.
+          categoriaServicio: null,
+          categoriaPersonalizada: null,
         },
       ]);
 
@@ -384,6 +387,8 @@ describe('Imágenes de cada servicio por HTTP (HU-N27, HU-C32, T18)', () => {
         precio: 100,
         duracionMin: 30,
         imagenes: [a.body, b.body],
+        categoriaServicio: null,
+        categoriaPersonalizada: null,
       });
     });
 

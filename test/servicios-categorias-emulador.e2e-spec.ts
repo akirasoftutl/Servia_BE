@@ -151,4 +151,19 @@ describirConEmulador('Categorías por servicio con el emulador BE#120', () => {
     ).data();
     expect(srv2?.categoriaPersonalizada).toBe('Novias');
   });
+
+  it('GET /negocios?q= (BE#110) no cambia: la personalizada no entra en la búsqueda global', async () => {
+    await http()
+      .put('/negocios/mio/servicios/srv1')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...SERVICIO, categoriaPersonalizada: 'Novias' })
+      .expect(200);
+    const porNombre = await http().get('/negocios?q=corte').expect(200);
+    expect(JSON.stringify(porNombre.body)).toContain(uid);
+    const porCategoria = await http().get('/negocios?q=novias').expect(200);
+    expect(JSON.stringify(porCategoria.body)).not.toContain(uid);
+    expect(JSON.stringify(porCategoria.body)).not.toContain(
+      'categoriaPersonalizada',
+    );
+  });
 });

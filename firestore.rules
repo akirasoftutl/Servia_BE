@@ -38,6 +38,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Catálogo de categorías de servicio (HU-N28, T18): solo la API lo lee y lo escribe.
+    match /categoriasServicio/{categoriaServicioId} {
+      allow read: if false;
+      allow write: if false;
+    }
+
     // Datos de negocio. El ID del negocio es el uid de su dueño.
     // Se permite al propietario leer su propio negocio.
     match /negocios/{negocioId} {

@@ -360,18 +360,18 @@ describe('Categorías por servicio por HTTP (T18)', () => {
   });
 
   describe('Búsqueda global', () => {
-    it('GET /negocios no cambia: la categoría personalizada no entra en ningún filtro', async () => {
-      db.sembrar('negocios/negocio-1/servicios/srv1', {
-        ...SERVICIO,
-        activo: true,
-        categoriaServicioId: null,
-        categoriaPersonalizada: 'Novias',
-      });
-      // El parámetro real de BE#110 es `q`; la issue menciona `busqueda`.
-      const r = await http().get('/negocios?q=Novias').expect(200);
-      const texto = JSON.stringify(r.body);
-      expect(texto).not.toContain('Novias');
-      expect(texto).not.toContain('categoriaPersonalizada');
+    it('la categoría personalizada no entra en palabrasClave del negocio (MVP-14 no cambia)', async () => {
+      const antes = [...(db.almacen.get('negocio-1')?.palabrasClave ?? [])];
+      await http()
+        .put('/negocios/mio/servicios/srv1')
+        .set(como('negocio-1'))
+        .send({ ...SERVICIO, categoriaPersonalizada: 'Novias' })
+        .expect(200);
+      const palabras: string[] =
+        db.almacen.get('negocios/negocio-1')?.palabrasClave ?? [];
+      expect(palabras).toContain('corte');
+      expect(palabras).not.toContain('novias');
+      expect(antes).toEqual([]);
     });
   });
 });

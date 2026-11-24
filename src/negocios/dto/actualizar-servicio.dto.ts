@@ -9,8 +9,9 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { CamposCategoriaServicioDto } from './campos-categoria-servicio.js';
 
-export class ActualizarServicioDto {
+export class ActualizarServicioDto extends CamposCategoriaServicioDto {
   @ApiProperty({
     description: 'Nombre comercial del servicio',
     example: 'Corte de cabello clásico y peinado',
