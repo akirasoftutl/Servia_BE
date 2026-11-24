@@ -129,6 +129,17 @@ describe('reservasQueImpiden (HU-C14, RN-41, RN-57)', () => {
 });
 
 describe('anonimizarAviso (RN-46)', () => {
+  it('anonimiza el recordatorio de cita del negocio (BE#112)', () => {
+    expect(
+      anonimizarAviso(
+        'Ana Pérez tiene la cita SRV-1 de Corte el 25/11/2026 a las 10:00.',
+        'Ana Pérez',
+      ),
+    ).toBe(
+      `${CLIENTE_ELIMINADO} tiene la cita SRV-1 de Corte el 25/11/2026 a las 10:00.`,
+    );
+  });
+
   it('cambia el nombre del cliente al inicio del aviso al negocio', () => {
     expect(
       anonimizarAviso('Ana Pérez pidió Corte para el 25/11/2026.', 'Ana Pérez'),

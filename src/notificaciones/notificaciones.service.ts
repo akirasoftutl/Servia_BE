@@ -31,6 +31,8 @@ import {
 } from './notificaciones.constantes.js';
 import {
   cuerpoNuevaSolicitud,
+  cuerpoRecordatorioCita,
+  cuerpoRecordatorioCitaNegocio,
   cuerpoReservaCanceladaPorCliente,
   cuerpoReservaCanceladaPorNegocio,
   cuerpoReservaConfirmada,
@@ -116,6 +118,16 @@ export interface AvisoReservaReprogramada {
   inicioNuevo: Date;
 }
 
+/** Recordatorio de la cita al cliente (HU-C79, BE#112). */
+export interface AvisoRecordatorioCita {
+  negocioId: string;
+  clienteUid: string;
+  reservaId: string;
+  folio: string;
+  servicioNombre: string;
+  inicio: Date;
+}
+
 interface CursorNotificaciones {
   uid: string;
   creadaEn: string;
@@ -153,6 +165,7 @@ export class NotificacionesService {
     return {
       nuevaSolicitud: datos?.nuevaSolicitud !== false,
       reservaCancelada: datos?.reservaCancelada !== false,
+      recordatorioCita: datos?.recordatorioCita !== false,
     };
   }
 
@@ -160,11 +173,18 @@ export class NotificacionesService {
     usuario: UsuarioAutenticado | undefined,
     dto: PreferenciasNotificacionesDto,
   ): Promise<PreferenciasNotificacionesDto> {
+    const referencia = this.preferenciasDe(this.uidDe(usuario));
+    // BE#112: recordatorioCita es opcional en el PUT; sin él se conserva lo
+    // guardado para que un panel anterior no lo apague sin querer.
+    const recordatorioCita =
+      dto.recordatorioCita ??
+      (await referencia.get()).data()?.recordatorioCita !== false;
     const preferencias = {
       nuevaSolicitud: dto.nuevaSolicitud,
       reservaCancelada: dto.reservaCancelada,
+      recordatorioCita,
     };
-    await this.preferenciasDe(this.uidDe(usuario)).set(preferencias);
+    await referencia.set(preferencias);
     return preferencias;
   }
 
@@ -358,13 +378,17 @@ export class NotificacionesService {
       if (
         datos.tipo === 'NUEVA_SOLICITUD' ||
         datos.tipo === 'RESERVA_REPROGRAMADA' ||
-        datos.tipo === 'RESERVA_CANCELADA_CLIENTE'
+        datos.tipo === 'RESERVA_CANCELADA_CLIENTE' ||
+        datos.tipo === 'RECORDATORIO_CITA_NEGOCIO'
       ) {
         const preferencias = await this.obtenerPreferencias({
           uid: datos.uid,
           tipo: 'negocio',
         });
-        if (
+        if (datos.tipo === 'RECORDATORIO_CITA_NEGOCIO') {
+          // BE#112, T15: el recordatorio del negocio solo controla el push.
+          if (!preferencias.recordatorioCita) return;
+        } else if (
           // Reprogramar es una solicitud que vuelve a esperar al negocio: usa
           // la preferencia de nuevas solicitudes (HU-N69, T15).
           datos.tipo === 'NUEVA_SOLICITUD' ||
@@ -532,6 +556,46 @@ export class NotificacionesService {
         servicio: datos.servicioNombre,
         inicio: datos.inicio,
         venceEn: datos.venceEn,
+        zonaHoraria,
+      }),
+    });
+  }
+
+  /** Recordatorio al cliente antes de su cita (HU-C79). Siempre con push (D9). */
+  async avisarRecordatorioCita(datos: AvisoRecordatorioCita): Promise<void> {
+    const zonaHoraria = await this.zonaHorariaDelNegocio(datos.negocioId);
+    await this.notificar({
+      uid: datos.clienteUid,
+      tipo: 'RECORDATORIO_CITA',
+      reservaId: datos.reservaId,
+      titulo: 'Recordatorio de tu cita',
+      cuerpo: cuerpoRecordatorioCita({
+        folio: datos.folio,
+        servicio: datos.servicioNombre,
+        inicio: datos.inicio,
+        zonaHoraria,
+      }),
+    });
+  }
+
+  /** Recordatorio al negocio antes de una cita (HU-N72). Su push respeta `recordatorioCita`. */
+  async avisarRecordatorioCitaNegocio(
+    datos: AvisoRecordatorioCita,
+  ): Promise<void> {
+    const [zonaHoraria, cliente] = await Promise.all([
+      this.zonaHorariaDelNegocio(datos.negocioId),
+      this.nombreDelCliente(datos.clienteUid),
+    ]);
+    await this.notificar({
+      uid: datos.negocioId,
+      tipo: 'RECORDATORIO_CITA_NEGOCIO',
+      reservaId: datos.reservaId,
+      titulo: 'Recordatorio de cita',
+      cuerpo: cuerpoRecordatorioCitaNegocio({
+        cliente,
+        folio: datos.folio,
+        servicio: datos.servicioNombre,
+        inicio: datos.inicio,
         zonaHoraria,
       }),
     });

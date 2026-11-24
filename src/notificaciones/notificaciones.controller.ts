@@ -45,7 +45,7 @@ export class NotificacionesController {
   @ApiOperation({
     summary: 'Consultar mis preferencias push (HU-N109)',
     description:
-      'Ambas están activadas por defecto. Solo afecta al push; los avisos de bandeja siempre se crean.',
+      'Las tres (nuevaSolicitud, reservaCancelada y recordatorioCita) están activadas por defecto. Solo afectan al push; los avisos de bandeja siempre se crean.',
   })
   @ApiOkResponse({ type: PreferenciasNotificacionesDto })
   @ApiUnauthorizedResponse({
@@ -63,11 +63,12 @@ export class NotificacionesController {
   @ApiOperation({
     summary: 'Guardar mis preferencias push (HU-N109)',
     description:
-      'Reemplaza ambos booleanos de la cuenta del token. No admite uid ni campos adicionales.',
+      'Guarda las preferencias de la cuenta del token. nuevaSolicitud y reservaCancelada son obligatorias; recordatorioCita es opcional y, si no viene, se conserva lo guardado (activada si no hay nada). No admite uid ni campos adicionales.',
   })
   @ApiOkResponse({ type: PreferenciasNotificacionesDto })
   @ApiBadRequestResponse({
-    description: 'Se requieren ambos booleanos, sin campos adicionales.',
+    description:
+      'Se requieren nuevaSolicitud y reservaCancelada booleanos (recordatorioCita es opcional), sin campos adicionales.',
   })
   @ApiUnauthorizedResponse({
     description: 'Falta token de sesión o es inválido.',

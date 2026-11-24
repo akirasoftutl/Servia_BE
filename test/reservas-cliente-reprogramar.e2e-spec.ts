@@ -306,6 +306,16 @@ describe('Reprogramación de reservas propias por HTTP (HU-C71 a HU-C74)', () =>
     );
   });
 
+  it('BE#112: reprogramar reinicia la marca de recordatorio enviado y la reserva queda Pendiente', async () => {
+    cambiarReserva({
+      recordatorioEnviadoEn: new Date(AHORA.getTime() - HORA_MS),
+    });
+    await reprogramar().expect(200);
+    const guardada = db.almacen.get('reservas/r1');
+    expect(guardada?.estado).toBe('pendiente');
+    expect(guardada).not.toHaveProperty('recordatorioEnviadoEn');
+  });
+
   it.each([
     ['apagada', false, 0],
     ['activa', true, 1],

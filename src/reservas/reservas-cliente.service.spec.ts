@@ -621,6 +621,23 @@ function prepararConfirmada(cambios: Record<string, unknown> = {}) {
 }
 
 describe('ReservasClienteService.reprogramar (HU-C71 a HU-C73)', () => {
+  it('BE#112: reinicia la marca de recordatorio enviado al volver a Pendiente', async () => {
+    const { db, servicio } = prepararConfirmada({
+      recordatorioEnviadoEn: new Date(AHORA.getTime() - 60_000),
+    });
+
+    await servicio.reprogramar(cliente(), 'r1', {
+      inicio: NUEVO_INICIO_TEXTO,
+    });
+
+    expect(db.almacen.get('reservas/r1')).toMatchObject({
+      estado: 'pendiente',
+    });
+    expect(db.almacen.get('reservas/r1')).not.toHaveProperty(
+      'recordatorioEnviadoEn',
+    );
+  });
+
   it('mueve la reserva, la devuelve pendiente y avisa al negocio', async () => {
     const { db, servicio, avisarReservaReprogramada, reservas } =
       prepararConfirmada();

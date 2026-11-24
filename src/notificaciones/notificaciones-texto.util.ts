@@ -122,3 +122,20 @@ export function cuerpoReservaReprogramada(datos: {
   const nuevo = formatearFechaHoraLocal(datos.inicioNuevo, datos.zonaHoraria);
   return `${datos.cliente} cambió su reserva ${datos.folio} de ${datos.servicio} del ${anterior.fecha} a las ${anterior.hora} al ${nuevo.fecha} a las ${nuevo.hora}. La solicitud espera tu respuesta.`;
 }
+
+/** Texto del recordatorio al cliente poco antes de su cita (HU-C79). */
+export function cuerpoRecordatorioCita(datos: DatosCita): string {
+  const cita = formatearFechaHoraLocal(datos.inicio, datos.zonaHoraria);
+  return `Recuerda tu cita ${datos.folio} de ${datos.servicio} el ${cita.fecha} a las ${cita.hora}.`;
+}
+
+/**
+ * Texto del recordatorio al negocio poco antes de una cita (HU-N72). Empieza
+ * con el nombre del cliente para que `anonimizarAviso` (BE#116) lo sustituya.
+ */
+export function cuerpoRecordatorioCitaNegocio(
+  datos: DatosCita & { cliente: string },
+): string {
+  const cita = formatearFechaHoraLocal(datos.inicio, datos.zonaHoraria);
+  return `${datos.cliente} tiene la cita ${datos.folio} de ${datos.servicio} el ${cita.fecha} a las ${cita.hora}.`;
+}

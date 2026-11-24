@@ -241,6 +241,8 @@ export class ReservasClienteService {
           venceEn,
           actualizadaEn: ahora,
           reprogramadaEn: ahora,
+          // BE#112: la nueva hora se recordará de nuevo cuando se confirme.
+          recordatorioEnviadoEn: FieldValue.delete(),
         });
         if (servicioId !== servicioGuardado.id) {
           // D6: el servicio nuevo ya tiene reservas y no se puede eliminar.

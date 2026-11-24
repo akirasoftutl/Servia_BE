@@ -15,6 +15,8 @@ export const TIPOS_NOTIFICACION = [
   'NUEVA_SOLICITUD',
   'RESERVA_CANCELADA_CLIENTE',
   'RESERVA_REPROGRAMADA',
+  'RECORDATORIO_CITA',
+  'RECORDATORIO_CITA_NEGOCIO',
 ] as const;
 
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];

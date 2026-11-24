@@ -80,7 +80,7 @@ export function reservasQueImpiden(
 
 /**
  * Los avisos al negocio (NUEVA_SOLICITUD, RESERVA_CANCELADA_CLIENTE,
- * RESERVA_REPROGRAMADA) empiezan con el nombre del cliente. Devuelve el texto
+ * RESERVA_REPROGRAMADA, RECORDATORIO_CITA_NEGOCIO) empiezan con el nombre del cliente. Devuelve el texto
  * con «Cliente eliminado» en su lugar, o `null` si no empieza con ese nombre
  * (no hay nada que cambiar). No sustituye el nombre en medio del texto para
  * no alterar palabras que solo se le parecen.
