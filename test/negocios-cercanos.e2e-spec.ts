@@ -79,6 +79,9 @@ describe('HU-C93 cercanos HTTP sin servicios externos', () => {
     sembrar('sin-servicios', 21, -101, { visible: false, serviciosActivos: 0 });
     sembrar('desactivado', 21, -101, { activo: false });
     sembrar('sin-ubicacion', 21, -101, { ubicacion: null });
+    sembrar('ubicacion-invalida', 21, -101, {
+      ubicacion: { lat: 'invalida', lng: -101 },
+    });
     sembrar('sin-geohash', 21, -101, { geohash: null });
     const { body } = await consultar().expect(200);
     expect(body.items.map((i: { id: string }) => i.id)).toEqual([
@@ -92,10 +95,17 @@ describe('HU-C93 cercanos HTTP sin servicios externos', () => {
       nombre: 'cerca',
       categoriaId: 'cabello-barba',
       aceptaReservas: false,
+      ubicacion: { lat: 21.001, lng: -101 },
     });
+    expect(body.items[1].ubicacion).toEqual({ lat: 21.03, lng: -101 });
     expect(Object.keys(body)).toEqual(['items']);
+    expect(body.items.every((i: object) => !('geohash' in i))).toBe(true);
     expect(
-      body.items.every((i: object) => !('geohash' in i) && !('ubicacion' in i)),
+      body.items.every(
+        (i: object) =>
+          Object.keys(i).sort().join(',') ===
+          'aceptaReservas,categoriaId,distanciaKm,fotos,id,nombre,ubicacion',
+      ),
     ).toBe(true);
     await consultar({ lat: 21, lng: -101, radioKm: 0.01 }).expect(200, {
       items: [],
@@ -206,6 +216,14 @@ describe('HU-C93 cercanos HTTP sin servicios externos', () => {
     expect(ruta.responses[400]).toBeDefined();
     expect(doc.components!.schemas!.NegocioCercanoDto).toHaveProperty(
       'properties.distanciaKm',
+    );
+    expect(doc.components!.schemas!.NegocioCercanoDto).toHaveProperty(
+      'properties.ubicacion.nullable',
+      true,
+    );
+    expect(doc.components!.schemas!.NegocioCercanoDto).toHaveProperty(
+      'properties.ubicacion.allOf',
+      [{ $ref: '#/components/schemas/UbicacionDto' }],
     );
     expect(doc.components!.schemas!.NegocioCercanoDto).not.toHaveProperty(
       'properties.geohash',
