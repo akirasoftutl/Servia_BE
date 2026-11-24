@@ -146,8 +146,10 @@ export class ReservasClienteService {
    * El cliente y el negocio salen de la reserva leída, nunca del cuerpo.
    * La regla de cuándo se puede mover (T18: Pendiente no vencida antes de la
    * cita o Confirmada hasta 24 h antes) está en `evaluarReprogramacionCliente`,
-   * la misma que usa el detalle (HU-C74). La reserva vuelve a Pendiente, con
-   * `venceEn` recalculado, y su horario anterior queda libre (D2, RN-41).
+   * la misma que usa el detalle (HU-C74). La reserva vuelve a Pendiente y su
+   * horario anterior queda libre (D2, RN-41). `venceEn`: una Confirmada recibe
+   * min(ahora + 2 h, nuevo inicio); una Pendiente conserva el suyo, acotado al
+   * nuevo inicio, sin alargarlo (RN-57; confirmada por el PO, 22-24/11/2026).
    */
   async reprogramar(
     usuario: UsuarioAutenticado | undefined,
@@ -215,9 +217,20 @@ export class ReservasClienteService {
             id,
           );
 
-        // D5/RN-57: la solicitud vuelve a esperar respuesta del negocio.
+        // D5/RN-57, T18 (confirmada por el PO): una Confirmada que pasa a
+        // Pendiente es una solicitud nueva para el negocio, con plazo de 2 h.
+        // Una Pendiente conserva su plazo: moverla nunca lo alarga, solo lo
+        // acota al nuevo inicio. No es vencida (se rechazó arriba), así que su
+        // `venceEn` guardado siempre está en el futuro.
+        const venceEnGuardado = fechaAUtc(datos.venceEn);
+        const venceEnPlazo = Math.min(
+          ahora.getTime() + PLAZO_RESPUESTA_MS,
+          inicio.getTime(),
+        );
         const venceEn = new Date(
-          Math.min(ahora.getTime() + PLAZO_RESPUESTA_MS, inicio.getTime()),
+          datos.estado === 'pendiente' && venceEnGuardado
+            ? Math.min(venceEnGuardado.getTime(), venceEnPlazo)
+            : venceEnPlazo,
         );
         tx.update(ref, {
           inicio,

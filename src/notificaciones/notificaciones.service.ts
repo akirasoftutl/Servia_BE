@@ -357,6 +357,7 @@ export class NotificacionesService {
       // La bandeja siempre se crea antes de consultar la preferencia de push (D9).
       if (
         datos.tipo === 'NUEVA_SOLICITUD' ||
+        datos.tipo === 'RESERVA_REPROGRAMADA' ||
         datos.tipo === 'RESERVA_CANCELADA_CLIENTE'
       ) {
         const preferencias = await this.obtenerPreferencias({
@@ -364,7 +365,10 @@ export class NotificacionesService {
           tipo: 'negocio',
         });
         if (
-          datos.tipo === 'NUEVA_SOLICITUD'
+          // Reprogramar es una solicitud que vuelve a esperar al negocio: usa
+          // la preferencia de nuevas solicitudes (HU-N69, T15).
+          datos.tipo === 'NUEVA_SOLICITUD' ||
+          datos.tipo === 'RESERVA_REPROGRAMADA'
             ? !preferencias.nuevaSolicitud
             : !preferencias.reservaCancelada
         )
