@@ -526,6 +526,14 @@ export class Transaccion {
     return this;
   }
 
+  delete(ref: Documento): this {
+    this.escrituras.push(() => {
+      this.db.almacen.delete(ref.path);
+      this.db.versiones.set(ref.path, this.db.version(ref.path) + 1);
+    });
+    return this;
+  }
+
   /** Confirma de forma atómica o lanza conflicto si otro escribió lo leído. */
   confirmar(): void {
     for (const [ruta, version] of this.leidos) {

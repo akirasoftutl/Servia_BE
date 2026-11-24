@@ -11,6 +11,7 @@ import {
 } from '../comun/auth/decoradores.js';
 import type { DisponibilidadService } from './disponibilidad.service.js';
 import { DisponibilidadQueryDto } from './dto/disponibilidad-query.dto.js';
+import type { ImagenesServicioService } from './imagenes-servicio.service.js';
 import { NegociosController } from './negocios.controller.js';
 import type { NegociosService } from './negocios.service.js';
 import type { ResumenNegocioService } from './resumen-negocio.service.js';
@@ -77,6 +78,7 @@ describe('MVP-17 disponibilidad en NegociosController', () => {
       { consultar } as unknown as DisponibilidadService,
       {} as ResumenNegocioService,
       {} as MapaEstaticoService,
+      {} as ImagenesServicioService,
     );
 
     expect(
@@ -98,6 +100,7 @@ describe('MVP-17 disponibilidad en NegociosController', () => {
       { consultar } as unknown as DisponibilidadService,
       {} as ResumenNegocioService,
       {} as MapaEstaticoService,
+      {} as ImagenesServicioService,
     );
 
     await controlador.consultarDisponibilidad('negocio-1', 'servicio-1', {});

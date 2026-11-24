@@ -8,6 +8,7 @@ import { EstadisticasNegocioController } from './estadisticas-negocio.controller
 import { EstadisticasNegocioService } from './estadisticas-negocio.service.js';
 import { CategoriasController } from './categorias.controller.js';
 import { DisponibilidadService } from './disponibilidad.service.js';
+import { ImagenesServicioService } from './imagenes-servicio.service.js';
 import { NegociosController } from './negocios.controller.js';
 import { NegociosPublicosController } from './negocios-publicos.controller.js';
 import { NegociosPublicosService } from './negocios-publicos.service.js';
@@ -29,6 +30,7 @@ import { ResumenNegocioService } from './resumen-negocio.service.js';
       useValue: ((url, init) => fetch(url, init)) satisfies ClienteHttpMapa,
     },
     NegociosService,
+    ImagenesServicioService,
     NegociosPublicosService,
     DisponibilidadService,
     EstadisticasNegocioService,

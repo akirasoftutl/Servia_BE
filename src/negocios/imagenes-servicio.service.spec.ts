@@ -242,8 +242,11 @@ describe('ImagenesServicioService.subir', () => {
   it('si Firestore falla después de subir, borra el archivo', async () => {
     const { db, storage, servicio } = preparar();
     const original = db.runTransaction.bind(db);
-    db.runTransaction = (async () => {
-      throw new Error('Firestore caído');
+    let llamadas = 0;
+    // La comprobación previa pasa; la transacción que anota la imagen falla.
+    db.runTransaction = ((operacion: Parameters<typeof original>[0]) => {
+      if (++llamadas === 2) throw new Error('Firestore caído');
+      return original(operacion);
     }) as typeof db.runTransaction;
 
     await expect(servicio.subir(NEGOCIO, 's1', archivo())).rejects.toThrow(

@@ -1982,6 +1982,8 @@ describe('NegociosService', () => {
         precio: 150,
         duracionMin: 45,
         activo: true,
+        // Aditivo (HU-N27): un servicio sin el campo se lee como [].
+        imagenes: [],
       });
 
       // No se devuelven campos extra (tuvoReservas, creadoEn, actualizadoEn)
@@ -1990,6 +1992,7 @@ describe('NegociosService', () => {
         'descripcion',
         'duracionMin',
         'id',
+        'imagenes',
         'nombre',
         'precio',
       ]);
