@@ -39,6 +39,8 @@ import {
 import { FotoDto } from '../negocios/dto/fotos.dto.js';
 import { ActualizarPerfilClienteDto } from './dto/actualizar-perfil-cliente.dto.js';
 import { RespuestaPerfilClienteDto } from './dto/respuesta-perfil-cliente.dto.js';
+import { ConflictoEliminarCuentaDto } from './dto/reservas-que-impiden-eliminar.dto.js';
+import { EliminarCuentaService } from './eliminar-cuenta.service.js';
 import { FotoPerfilService } from './foto-perfil.service.js';
 import { UsuariosService } from './usuarios.service.js';
 
@@ -52,6 +54,7 @@ export class UsuariosController {
   constructor(
     private readonly usuariosService: UsuariosService,
     private readonly fotoPerfilService: FotoPerfilService,
+    private readonly eliminarCuentaService: EliminarCuentaService,
   ) {}
 
   @Get('yo')
@@ -202,5 +205,36 @@ export class UsuariosController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<void> {
     return this.fotoPerfilService.eliminar(usuario.uid);
+  }
+
+  @Delete('yo')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Eliminar mi cuenta de cliente',
+    description:
+      'Sin cuerpo; el uid sale del token (RN-04). Solo se puede si el cliente no tiene reservas Pendientes (no vencidas) ni Confirmadas por venir: si las tiene responde 409 con su folio y el arreglo reservas (hasta 10, total con el número real) y no cambia nada. Si no, marca la cuenta como en eliminación (ya no puede crear reservas), borra sus avisos, sus tokens de push, preferencias, límites y favoritos, su foto de Supabase y usuarios/{uid}, y al final su usuario de Firebase Authentication. Las reservas pasadas se conservan para el historial y las estadísticas del negocio, que ve al cliente como «Cliente eliminado» (sin teléfono ni correo, RN-46). Es idempotente: si un paso falla responde 503 y repetir la petición termina el trabajo (HU-C14, T18, RN-04, RN-09). La app pide la contraseña antes de llamar.',
+  })
+  @ApiNoContentResponse({
+    description: '204: La cuenta quedó eliminada (o ya lo estaba).',
+  })
+  @ApiConflictResponse({
+    description:
+      '409: Tiene reservas pendientes o confirmadas por venir; el cuerpo trae message con los folios, total y el arreglo reservas { id, folio, estado, inicio } (hasta 10). No se borra nada.',
+    type: ConflictoEliminarCuentaDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta el token, o no es válido o ya venció.',
+  })
+  @ApiForbiddenResponse({
+    description: '403: La cuenta es de negocio (RN-09).',
+  })
+  @ApiServiceUnavailableResponse({
+    description:
+      '503: Falló la limpieza o Firebase Authentication. Lo ya borrado queda así y repetir la petición termina el trabajo.',
+  })
+  async eliminarCuenta(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<void> {
+    return this.eliminarCuentaService.eliminar(usuario.uid);
   }
 }

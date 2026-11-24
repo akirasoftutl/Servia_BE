@@ -50,6 +50,10 @@ describe('POST /reservas por HTTP (MVP-18)', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(AHORA);
     db = new FirestoreEnMemoria();
+    // HU-C14: una cuenta sin perfil en usuarios no puede crear reservas.
+    for (const uid of ['c1', 'c2']) {
+      db.sembrar(`usuarios/${uid}`, { tipo: 'cliente', activo: true });
+    }
     db.sembrar('negocios/n1', {
       visible: true,
       activo: true,

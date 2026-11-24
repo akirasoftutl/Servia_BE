@@ -493,6 +493,10 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
 
   describe('Los avisos no rompen la reserva', () => {
     beforeEach(() => {
+      // HU-C14: una cuenta sin perfil en usuarios no puede crear reservas.
+      for (const uid of ['c1', 'c2']) {
+        db.sembrar(`usuarios/${uid}`, { tipo: 'cliente', activo: true });
+      }
       db.sembrar('negocios/n1', {
         visible: true,
         activo: true,

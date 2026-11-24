@@ -6,6 +6,7 @@ import {
   ES_PUBLICO,
   TIPO_CUENTA_REQUERIDO,
 } from '../comun/auth/decoradores.js';
+import type { EliminarCuentaService } from './eliminar-cuenta.service.js';
 import type { FotoPerfilService } from './foto-perfil.service.js';
 import { UsuariosController } from './usuarios.controller.js';
 import type { UsuariosService } from './usuarios.service.js';
@@ -23,6 +24,7 @@ function crear() {
   const controlador = new UsuariosController(
     {} as UsuariosService,
     fotos as unknown as FotoPerfilService,
+    {} as EliminarCuentaService,
   );
   return { controlador, fotos };
 }

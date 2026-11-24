@@ -122,6 +122,21 @@ describe('Completar una reserva (MVP-27)', () => {
       'Esta reserva no se puede marcar como completada porque está rechazada_vencimiento.',
     );
   });
+  it('HU-C14: completar la reserva de un cliente eliminado no falla y lo muestra como «Cliente eliminado»', async () => {
+    db.almacen.delete('usuarios/c1');
+    const resultado = await servicio.completar(usuario, 'r1');
+    expect(resultado.estado).toBe('completada');
+    expect(resultado.cliente).toEqual({
+      nombre: 'Cliente eliminado',
+      telefono: null,
+      correo: null,
+    });
+    expect(db.almacen.get('reservas/r1')).toMatchObject({
+      estado: 'completada',
+      clienteUid: 'c1',
+    });
+  });
+
   it('C5: oculta una reserva inexistente', async () => {
     await sinEscribir('La reserva no existe.', 'ausente');
   });
