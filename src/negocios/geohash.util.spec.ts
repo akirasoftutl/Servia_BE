@@ -4,6 +4,7 @@ import {
   codificarGeohash,
   distanciaKm,
   limitesGeohash,
+  normalizarUbicacion,
   vecinosGeohash,
 } from './geohash.util.js';
 
@@ -73,5 +74,26 @@ describe('HU-C93 geohash propio', () => {
     expect(() => codificarGeohash(91, 0)).toThrow('inválidas');
     expect(() => codificarGeohash(0, 0, 0)).toThrow('inválidas');
     expect(() => celdasParaRadio({ lat: 0, lng: 0 }, 21)).toThrow('inválidos');
+  });
+  it('normaliza ubicaciones válidas a { lat, lng } y devuelve null si son inválidas o ausentes', () => {
+    expect(
+      normalizarUbicacion({
+        lat: 21.123456,
+        lng: -101.678901,
+        extra: 'ignorar',
+      }),
+    ).toEqual({ lat: 21.123456, lng: -101.678901 });
+    for (const invalida of [
+      null,
+      undefined,
+      '21,-101',
+      {},
+      { lat: '21', lng: -101 },
+      { lat: Number.NaN, lng: -101 },
+      { lat: 91, lng: 0 },
+      { lat: 0, lng: -181 },
+    ]) {
+      expect(normalizarUbicacion(invalida)).toBeNull();
+    }
   });
 });

@@ -3874,9 +3874,11 @@ describe('HU-C93 consulta de rangos de geohash', () => {
     expect(resultado.items).toHaveLength(1);
     expect(resultado.items[0]).toMatchObject({
       id: 'n1',
+      ubicacion: { lat: 0, lng: 0 },
       distanciaKm: 0,
       aceptaReservas: false,
     });
+    expect(resultado.items[0]).not.toHaveProperty('geohash');
     expect(consulta.where).toHaveBeenCalledWith('visible', '==', true);
     expect(consulta.orderBy).toHaveBeenCalledWith('geohash');
     expect(consulta.startAt.mock.calls.length).toBe(
@@ -3890,5 +3892,98 @@ describe('HU-C93 consulta de rangos de geohash', () => {
       expect(consulta.endAt.mock.calls[i][0]).toBe(
         consulta.startAt.mock.calls[i][0] + '~',
       );
+  });
+
+  it('incluye ubicacion limpia sin geohash y coincide con obtenerNegocioPublico', async () => {
+    const db = new FirestoreEnMemoria();
+    db.sembrar('negocios/n1', {
+      nombre: 'Barbería Norte',
+      categoriaId: 'cabello-barba',
+      activo: true,
+      visible: true,
+      tieneHorario: true,
+      aceptaReservas: true,
+      ubicacion: { lat: 21.123456, lng: -101.678901, extra: 'no-exponer' },
+      geohash: codificarGeohash(21.123456, -101.678901),
+    });
+    const servicio = new NegociosService({
+      firestore: () => db,
+    } as unknown as FirebaseService);
+
+    const cercanos = await servicio.listarCercanos({
+      lat: 21.123456,
+      lng: -101.678901,
+      radioKm: 5,
+    });
+    const perfilPublico = await servicio.obtenerNegocioPublico('n1');
+
+    expect(cercanos.items).toHaveLength(1);
+    expect(cercanos.items[0].ubicacion).toEqual({
+      lat: 21.123456,
+      lng: -101.678901,
+    });
+    expect(cercanos.items[0].ubicacion).toEqual(perfilPublico.ubicacion);
+    expect(cercanos.items[0]).not.toHaveProperty('geohash');
+    expect(Object.keys(cercanos.items[0]).sort()).toEqual([
+      'aceptaReservas',
+      'categoriaId',
+      'distanciaKm',
+      'fotos',
+      'id',
+      'nombre',
+      'ubicacion',
+    ]);
+  });
+
+  it('tolera ubicaciones inválidas o ausentes sin romper la lista y normaliza a null en perfil público', async () => {
+    const db = new FirestoreEnMemoria();
+    const hash = codificarGeohash(21.12, -101.68);
+    db.sembrar('negocios/valido', {
+      nombre: 'Válido',
+      categoriaId: 'cabello-barba',
+      activo: true,
+      visible: true,
+      tieneHorario: true,
+      aceptaReservas: true,
+      ubicacion: { lat: 21.12, lng: -101.68 },
+      geohash: hash,
+    });
+    db.sembrar('negocios/invalida', {
+      nombre: 'Inválida',
+      categoriaId: 'cabello-barba',
+      activo: true,
+      visible: true,
+      ubicacion: { lat: 'no-numero', lng: -101.68 },
+      geohash: hash,
+    });
+    db.sembrar('negocios/ausente', {
+      nombre: 'Ausente',
+      categoriaId: 'cabello-barba',
+      activo: true,
+      visible: true,
+      geohash: hash,
+    });
+    const servicio = new NegociosService({
+      firestore: () => db,
+    } as unknown as FirebaseService);
+
+    const resultado = await servicio.listarCercanos({
+      lat: 21.12,
+      lng: -101.68,
+      radioKm: 5,
+    });
+    expect(resultado.items).toHaveLength(1);
+    expect(resultado.items[0]).toMatchObject({
+      id: 'valido',
+      ubicacion: { lat: 21.12, lng: -101.68 },
+      distanciaKm: 0,
+    });
+    expect(resultado.items[0]).not.toHaveProperty('geohash');
+    expect(
+      (await servicio.obtenerNegocioPublico('invalida')).ubicacion,
+    ).toBeNull();
+    expect(
+      (await servicio.obtenerNegocioPublico('ausente')).ubicacion,
+    ).toBeNull();
   });
 });

@@ -17,6 +17,10 @@ export function esCoordenadas(valor: unknown): valor is Coordenadas {
   );
 }
 
+export function normalizarUbicacion(valor: unknown): Coordenadas | null {
+  return esCoordenadas(valor) ? { lat: valor.lat, lng: valor.lng } : null;
+}
+
 export function codificarGeohash(
   lat: number,
   lng: number,
