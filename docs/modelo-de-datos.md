@@ -473,6 +473,7 @@ Representa los servicios ofrecidos por un negocio.
 | `duracionMin` | number | Sí | Duración en minutos. Debe ser mayor que 0 (RN-20). |
 | `activo` | boolean | Sí | Indica si puede reservarse. |
 | `tuvoReservas` | boolean | Sí | Indica si el servicio tiene historial de reservas. |
+| `imagenes` | array | No | Imágenes del servicio: `[{ id, url }]`, en orden de subida, hasta 3 (HU-N27, T18, BE#114). Los servicios anteriores no tienen el campo y la API los lee como `[]`, sin migración. |
 | `creadoEn` | timestamp | Sí | Fecha de creación. |
 | `actualizadoEn` | timestamp | Sí | Última actualización. |
 
@@ -486,6 +487,12 @@ Representa los servicios ofrecidos por un negocio.
   "duracionMin": 60,
   "activo": true,
   "tuvoReservas": false,
+  "imagenes": [
+    {
+      "id": "9f4c2a1e-7b3d-4c8a-9e2f-1a2b3c4d5e6f",
+      "url": "https://abcdefghijklmnop.supabase.co/storage/v1/object/public/fotos-negocios/negocios/firebase-user-uid/servicios/srv_123abc/9f4c2a1e-7b3d-4c8a-9e2f-1a2b3c4d5e6f.jpg"
+    }
+  ],
   "creadoEn": "Timestamp",
   "actualizadoEn": "Timestamp"
 }
@@ -502,6 +509,16 @@ Representa los servicios ofrecidos por un negocio.
 - Un servicio solo se elimina si `tuvoReservas` es `false`. Si ya tuvo reservas, no se puede eliminar: se desactiva para conservar el historial (D6, RN-23, RN-24).
 - Al activar, desactivar o eliminar un servicio, la API actualiza `serviciosActivos`, `visible` y `palabrasClave` del negocio (MVP-09).
 - `precio` y `duracionMin` se copian a la reserva al momento de crearla.
+
+### Imágenes del servicio (HU-N27, HU-C32, T18, BE#114)
+
+- `imagenes` guarda `{ id, url }` por imagen: la URL pública y estable de Supabase Storage, nunca la ruta interna (igual que `fotos` del negocio). El archivo vive en `negocios/{uid}/servicios/{servicioId}/{imagenId}.{ext}` (`jpg`, `png` o `webp`), en el mismo bucket. Solo la API escribe (T3).
+- **Tope: 3 imágenes por servicio.** Es una propuesta de la issue, **por confirmar con el PO** (constante `MAX_IMAGENES_SERVICIO` en `src/negocios/imagenes-servicio.util.ts`, único lugar donde vive el número). La cuarta responde **409** y no escribe nada, ni en Firestore ni en Supabase. El conteo se hace dentro de una transacción sobre el documento del servicio, así que subidas simultáneas no pueden dejar 4; si pierde la carrera, el archivo recién subido se borra.
+- Mismo mecanismo y validaciones que las fotos del negocio: contenido real JPEG, PNG o WebP, hasta 5 MB, sin metadatos EXIF (400 y 413).
+- Subir (`POST /negocios/mio/servicios/{servicioId}/imagenes`) y quitar (`DELETE .../imagenes/{imagenId}`) son solo de cuentas de negocio (RN-07), con negocio activo (RN-08). El servicio se busca bajo el negocio del token: uno de otro negocio responde 404 (RN-15). **Un servicio inactivo también admite imágenes** (propuesta, por confirmar con el PO).
+- Quitar una imagen borra el archivo. **Eliminar el servicio** (solo si nunca tuvo reservas, D6, RN-23) borra también todos sus archivos; con reservas sigue respondiendo 409 y no toca nada. **Desactivarlo** no borra nada (RN-24). Si el servicio tiene imágenes y Supabase no está configurado, eliminarlo responde 503 sin borrar nada, para no dejar archivos sin dueño.
+- Se devuelven como `imagenes: [{ id, url }]` en `GET /negocios/mio/servicios`, `GET /negocios/mio/servicios/{id}` (y las respuestas de editar y cambiar el estado), `GET /negocios/{id}/servicios` y `GET /negocios/{id}/servicios/{servicioId}`; `[]` si no hay. Es un campo nuevo aditivo: no cambia ni quita ninguno anterior. Las rutas públicas siguen mostrando solo servicios activos de negocios visibles (RN-11, RN-16, RN-21).
+- La reserva guarda su propia copia congelada del servicio (nombre, precio y duración, D6) y **no** incluye ni lee las imágenes: subir, quitar o eliminar imágenes no cambia ninguna reserva.
 
 ---
 
