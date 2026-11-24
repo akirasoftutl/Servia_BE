@@ -13,7 +13,6 @@ import {
   crearCuentaNegocio,
   hayEmulador,
   iniciarSesion,
-  limpiarEmulador,
 } from './emulador.js';
 import { StorageFalso, URL_SUPABASE, BUCKET } from './storage-falso.js';
 import { construirUrlFoto } from '../src/comun/supabase/supabase-url.util.js';
@@ -24,6 +23,11 @@ import { construirUrlFoto } from '../src/comun/supabase/supabase-url.util.js';
 const describirConEmulador = hayEmulador ? describe : describe.skip;
 
 const CLAVE = 'secreto123';
+// Sin limpiarEmulador: las demás pruebas del emulador corren en paralelo y lo
+// vaciarían a media prueba. Aquí cada prueba crea sus propias cuentas (uid
+// únicos) y solo consulta sus datos; el correo lleva un sufijo por prueba.
+let contador = 0;
+let corrida = '';
 const HORA = 3_600_000;
 const DIA = 24 * HORA;
 const CLIENTE_ELIMINADO = 'Cliente eliminado';
@@ -48,37 +52,36 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
     await app.init();
   });
   beforeEach(async () => {
-    await limpiarEmulador();
+    corrida = `${Date.now()}-${++contador}`;
     storage.archivos.clear();
     storage.eliminados.length = 0;
     storage.configurado = true;
     uid = await crearCuentaCliente({
-      correo: 'ana@example.com',
+      correo: `ana-${corrida}@example.com`,
       contrasena: CLAVE,
       nombre: 'Ana Pérez',
       telefono: '4771111111',
     });
     uid2 = await crearCuentaCliente({
-      correo: 'beto@example.com',
+      correo: `beto-${corrida}@example.com`,
       contrasena: CLAVE,
       nombre: 'Beto Ruiz',
       telefono: '4772222222',
     });
     negocioId = await crearCuentaNegocio({
-      correo: 'negocio@example.com',
+      correo: `negocio-${corrida}@example.com`,
       contrasena: CLAVE,
       nombre: 'Barbería',
     });
-    token = await iniciarSesion('ana@example.com', CLAVE);
-    token2 = await iniciarSesion('beto@example.com', CLAVE);
-    tokenNegocio = await iniciarSesion('negocio@example.com', CLAVE);
+    token = await iniciarSesion(`ana-${corrida}@example.com`, CLAVE);
+    token2 = await iniciarSesion(`beto-${corrida}@example.com`, CLAVE);
+    tokenNegocio = await iniciarSesion(`negocio-${corrida}@example.com`, CLAVE);
   });
   afterEach(() => {
     vi.restoreAllMocks();
   });
   afterAll(async () => {
     await app.close();
-    await limpiarEmulador();
   });
 
   const http = () => request(app.getHttpServer());
@@ -381,16 +384,13 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
 
     it('las reservas siguen en reservas, sin cambios', async () => {
       await sembrarHistorial();
-      const antes = (await db().collection('reservas').get()).docs.map((d) => [
-        d.id,
-        d.data(),
-      ]);
+      const delCliente = () =>
+        db().collection('reservas').where('clienteUid', '==', uid).get();
+      const antes = (await delCliente()).docs.map((d) => [d.id, d.data()]);
 
       await eliminar().expect(204);
 
-      const despues = (await db().collection('reservas').get()).docs.map(
-        (d) => [d.id, d.data()],
-      );
+      const despues = (await delCliente()).docs.map((d) => [d.id, d.data()]);
       expect(despues).toEqual(antes);
       expect(despues).toHaveLength(5);
     });
@@ -710,14 +710,28 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
       expect(respuesta.body.message).toBe(
         'Tu cuenta se está eliminando y ya no puede crear reservas.',
       );
-      expect((await db().collection('reservas').get()).size).toBe(0);
+      expect(
+        (
+          await db()
+            .collection('reservas')
+            .where('negocioId', '==', negocioId)
+            .get()
+        ).size,
+      ).toBe(0);
     });
 
     it('sin perfil en usuarios (token aún vigente de una cuenta a medio borrar) tampoco se crea reserva', async () => {
       await prepararNegocioReservable();
       await db().doc(`usuarios/${uid}`).delete();
       await reservar(token, 3).expect(403);
-      expect((await db().collection('reservas').get()).size).toBe(0);
+      expect(
+        (
+          await db()
+            .collection('reservas')
+            .where('negocioId', '==', negocioId)
+            .get()
+        ).size,
+      ).toBe(0);
     });
 
     it(
@@ -727,11 +741,14 @@ describirConEmulador('DELETE /usuarios/yo con el emulador (BE#116)', () => {
         await prepararNegocioReservable();
         for (let i = 0; i < 6; i++) {
           const u = await crearCuentaCliente({
-            correo: `carrera${i}@example.com`,
+            correo: `carrera${i}-${corrida}@example.com`,
             contrasena: CLAVE,
             nombre: `Carrera ${i}`,
           });
-          const t = await iniciarSesion(`carrera${i}@example.com`, CLAVE);
+          const t = await iniciarSesion(
+            `carrera${i}-${corrida}@example.com`,
+            CLAVE,
+          );
 
           const [baja, reserva] = await Promise.all([
             eliminar(t),
