@@ -40,10 +40,18 @@ describe('bloqueos-tiempo.util', () => {
 
   describe('fechaLocalAUtc', () => {
     it('convierte la hora local de America/Mexico_City a UTC (+6 horas)', () => {
-      const utcDate = fechaLocalAUtc('2026-11-02', '00:00', 'America/Mexico_City');
+      const utcDate = fechaLocalAUtc(
+        '2026-11-02',
+        '00:00',
+        'America/Mexico_City',
+      );
       expect(utcDate.toISOString()).toBe('2026-11-02T06:00:00.000Z');
 
-      const horaDate = fechaLocalAUtc('2026-11-02', '14:00', 'America/Mexico_City');
+      const horaDate = fechaLocalAUtc(
+        '2026-11-02',
+        '14:00',
+        'America/Mexico_City',
+      );
       expect(horaDate.toISOString()).toBe('2026-11-02T20:00:00.000Z');
     });
   });
@@ -80,7 +88,9 @@ describe('bloqueos-tiempo.util', () => {
         fechaReferencia,
       );
 
-      expect(resultado.inicioUtc.toISOString()).toBe('2026-11-02T06:00:00.000Z');
+      expect(resultado.inicioUtc.toISOString()).toBe(
+        '2026-11-02T06:00:00.000Z',
+      );
       expect(resultado.finUtc.toISOString()).toBe('2026-11-03T06:00:00.000Z');
       expect(resultado.motivo).toBeNull();
     });
@@ -96,7 +106,9 @@ describe('bloqueos-tiempo.util', () => {
         fechaReferencia,
       );
 
-      expect(resultado.inicioUtc.toISOString()).toBe('2026-11-02T06:00:00.000Z');
+      expect(resultado.inicioUtc.toISOString()).toBe(
+        '2026-11-02T06:00:00.000Z',
+      );
       expect(resultado.finUtc.toISOString()).toBe('2026-11-05T06:00:00.000Z');
       expect(resultado.motivo).toBe('Vacaciones');
     });
@@ -112,7 +124,9 @@ describe('bloqueos-tiempo.util', () => {
         fechaReferencia,
       );
 
-      expect(resultado.inicioUtc.toISOString()).toBe('2026-11-02T20:00:00.000Z');
+      expect(resultado.inicioUtc.toISOString()).toBe(
+        '2026-11-02T20:00:00.000Z',
+      );
       expect(resultado.finUtc.toISOString()).toBe('2026-11-02T21:00:00.000Z');
     });
 

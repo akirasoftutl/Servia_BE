@@ -78,10 +78,7 @@ describe('disponibilidad-tiempo.util', () => {
         segundo: 0,
       });
       expect(
-        fechaLocalTexto(
-          new Date('2026-11-02T20:00:00.000Z'),
-          'Asia/Tokyo',
-        ),
+        fechaLocalTexto(new Date('2026-11-02T20:00:00.000Z'), 'Asia/Tokyo'),
       ).toBe('2026-11-03');
     });
 
@@ -94,7 +91,11 @@ describe('disponibilidad-tiempo.util', () => {
         ).toISOString(),
       ).toBe('2026-11-02T15:00:00.000Z');
       expect(
-        fechaLocalAUtcConZonaNormalizada('2026-11-03', '00:00', 'Asia/Tokyo').toISOString(),
+        fechaLocalAUtcConZonaNormalizada(
+          '2026-11-03',
+          '00:00',
+          'Asia/Tokyo',
+        ).toISOString(),
       ).toBe('2026-11-02T15:00:00.000Z');
     });
 

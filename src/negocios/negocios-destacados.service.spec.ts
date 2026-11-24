@@ -46,15 +46,17 @@ function preparar(reservas: unknown[], negocios: Record<string, Negocio>) {
   return { servicio, consulta, db, getAll };
 }
 
+// Por defecto el negocio es visible y tiene horario (T19): sin horario no es destacado.
 const visible = (nombre: string, extra: Record<string, unknown> = {}) => ({
   nombre,
   visible: true,
+  tieneHorario: true,
   ...extra,
 });
 const ids = (r: { items: { id: string }[] }) => r.items.map((i) => i.id);
 
 describe('NegociosPublicosService.destacados (HU-C26, BE#118)', () => {
-  it('constantes de la propuesta vigente: 30 días y 10 negocios', () => {
+  it('constantes confirmadas por el PO (T19): 30 días y 10 negocios', () => {
     expect(VENTANA_DESTACADOS_DIAS).toBe(30);
     expect(MAX_DESTACADOS).toBe(10);
   });
@@ -152,6 +154,47 @@ describe('NegociosPublicosService.destacados (HU-C26, BE#118)', () => {
       e: visible('Eva'),
     });
     expect(ids(await servicio.destacados(AHORA))).toEqual(['a', 'e']);
+  });
+
+  it('T19 omite los negocios sin horario aunque tengan muchas Completadas', async () => {
+    const { servicio } = preparar(
+      ['a', 'b', 'b', 'b', 'c', 'c', 'd', 'd', 'd', 'd'],
+      {
+        a: visible('Ana'),
+        b: visible('Beto', { tieneHorario: false }),
+        c: visible('Carla', { tieneHorario: undefined }),
+        d: { nombre: 'Dani', visible: true },
+      },
+    );
+    expect(ids(await servicio.destacados(AHORA))).toEqual(['a']);
+  });
+
+  it('T19 un negocio con reservas pausadas y horario sí aparece con aceptaReservas false', async () => {
+    const { servicio } = preparar(['a'], {
+      a: visible('Ana', { aceptaReservas: false }),
+    });
+    const r = await servicio.destacados(AHORA);
+    expect(ids(r)).toEqual(['a']);
+    expect(r.items[0].aceptaReservas).toBe(false);
+  });
+
+  it('T19 el tope de 10 cuenta solo negocios con horario', async () => {
+    const reservas: string[] = [];
+    const negocios: Record<string, Negocio> = {};
+    // Dos negocios sin horario con muchas Completadas, y 10 con horario con una.
+    for (const id of ['s1', 's2']) {
+      negocios[id] = visible(`Sin horario ${id}`, { tieneHorario: false });
+      for (let j = 0; j < 20; j++) reservas.push(id);
+    }
+    for (let i = 1; i <= 10; i++) {
+      const id = `h${String(i).padStart(2, '0')}`;
+      negocios[id] = visible(`Con horario ${id}`);
+      reservas.push(id);
+    }
+    const { servicio } = preparar(reservas, negocios);
+    const r = await servicio.destacados(AHORA);
+    expect(r.items).toHaveLength(MAX_DESTACADOS);
+    expect(ids(r).some((id) => id.startsWith('s'))).toBe(false);
   });
 
   it('C4 sin Completadas en la ventana: items [] y no lee negocios', async () => {

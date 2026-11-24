@@ -30,9 +30,9 @@ describe('MVP-17 disponibilidad en NegociosController', () => {
     const objetivos = [metodo, NegociosController];
 
     expect(reflector.getAllAndOverride(ES_PUBLICO, objetivos)).toBe(true);
-    expect(
-      reflector.getAllAndOverride(TIPO_CUENTA_REQUERIDO, objetivos),
-    ).toBe('negocio');
+    expect(reflector.getAllAndOverride(TIPO_CUENTA_REQUERIDO, objetivos)).toBe(
+      'negocio',
+    );
   });
 
   it('expone GET /negocios/:id/servicios/:servicioId/disponibilidad', () => {

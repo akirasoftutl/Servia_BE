@@ -30,6 +30,7 @@ describirConEmulador('GET /negocios/destacados (HU-C26)', () => {
         nombre,
         visible: true,
         activo: true,
+        tieneHorario: true,
         categoriaId: 'cabello',
         ...extra,
       });
@@ -116,6 +117,29 @@ describirConEmulador('GET /negocios/destacados (HU-C26)', () => {
       visible: true,
     });
     expect(ids((await destacados().expect(200)).body)).toEqual(['a', 'b']);
+  });
+
+  it('T19 un negocio sin horario con muchas Completadas no ocupa lugar del top 10', async () => {
+    await negocio('sin1', 'Sin horario 1', { tieneHorario: false });
+    await negocio('sin2', 'Sin horario 2', { tieneHorario: false });
+    await completadas('sin1', 5);
+    await completadas('sin2', 4);
+    for (let i = 1; i <= 10; i++) {
+      const id = `h${String(i).padStart(2, '0')}`;
+      await negocio(id, `Con horario ${id}`);
+      await completadas(id, 1);
+    }
+    const r = await destacados().expect(200);
+    expect(r.body.items).toHaveLength(10);
+    expect(ids(r.body).some((id) => id.startsWith('sin'))).toBe(false);
+  });
+
+  it('T19 un negocio con reservas pausadas y horario sí aparece con aceptaReservas false', async () => {
+    await negocio('a', 'Ana', { aceptaReservas: false });
+    await completadas('a', 1);
+    const r = await destacados().expect(200);
+    expect(ids(r.body)).toEqual(['a']);
+    expect(r.body.items[0].aceptaReservas).toBe(false);
   });
 
   it('sin Completadas en la ventana: items [] y no es un error', async () => {

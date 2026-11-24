@@ -111,7 +111,9 @@ it('HU-C26 declara destacados pública y antes de :id en el módulo, y delega', 
   );
   const operacion = Reflect.getMetadata('swagger/apiOperation', metodo);
   expect(operacion.summary).toContain('HU-C26');
-  expect(operacion.description).toContain('pendiente de decisión del PO');
+  expect(operacion.description).toContain(
+    'confirmada por el PO el 24/11/2026 (T19)',
+  );
   expect(operacion.description).toContain('RN-10');
   const resultado = { items: [] };
   const destacados = vi.fn().mockResolvedValue(resultado);
