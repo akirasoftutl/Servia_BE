@@ -91,7 +91,11 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
 
   describe('Preferencias HU-N109', () => {
     const ruta = '/notificaciones/preferencias';
-    const valores = { nuevaSolicitud: false, reservaCancelada: true };
+    const valores = {
+      nuevaSolicitud: false,
+      reservaCancelada: true,
+      recordatorioCita: false,
+    };
     it('GET sin datos devuelve ambos verdaderos', async () => {
       const respuesta = await request(servidor())
         .get(ruta)
@@ -100,6 +104,7 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
       expect(respuesta.body).toEqual({
         nuevaSolicitud: true,
         reservaCancelada: true,
+        recordatorioCita: true,
       });
     });
     it('PUT y GET persisten por cuenta, sin modificar la otra RN-46', async () => {
@@ -112,43 +117,72 @@ describe('Notificaciones por HTTP (MVP-28)', () => {
         .put(ruta)
         .set(como('negocio-2'))
         .send({ nuevaSolicitud: true, reservaCancelada: false })
-        .expect(200);
+        .expect(200, {
+          nuevaSolicitud: true,
+          reservaCancelada: false,
+          recordatorioCita: true,
+        });
       await request(servidor())
         .get(ruta)
         .set(como('negocio-1'))
         .expect(200, valores);
-      await request(servidor())
-        .get(ruta)
-        .set(como('negocio-2'))
-        .expect(200, { nuevaSolicitud: true, reservaCancelada: false });
+      await request(servidor()).get(ruta).set(como('negocio-2')).expect(200, {
+        nuevaSolicitud: true,
+        reservaCancelada: false,
+        recordatorioCita: true,
+      });
     });
-    it.each(['NUEVA_SOLICITUD', 'RESERVA_CANCELADA_CLIENTE'])(
-      'PUT apaga %s solo en push y conserva aviso',
-      async (tipo) => {
-        await request(servidor())
-          .put(ruta)
-          .set(como('negocio-1'))
-          .send({ nuevaSolicitud: false, reservaCancelada: false })
-          .expect(200);
-        db.sembrar('usuarios/negocio-1/tokens/t', {
-          token: 'web',
-          activo: true,
-          plataforma: 'web',
+    it('PUT sin recordatorioCita lo conserva y rechaza un valor no booleano (BE#112)', async () => {
+      await request(servidor())
+        .put(ruta)
+        .set(como('negocio-1'))
+        .send(valores)
+        .expect(200, valores);
+      await request(servidor())
+        .put(ruta)
+        .set(como('negocio-1'))
+        .send({ nuevaSolicitud: true, reservaCancelada: true })
+        .expect(200, {
+          nuevaSolicitud: true,
+          reservaCancelada: true,
+          recordatorioCita: false,
         });
-        await app
-          .get(NotificacionesService)
-          .notificar({
-            uid: 'negocio-1',
-            tipo,
-            titulo: 'Aviso',
-            cuerpo: 'Cuerpo',
-          });
-        expect(sendEachForMulticast).not.toHaveBeenCalled();
-        expect(db.documentos('notificaciones').map((d) => d.datos)).toEqual([
-          expect.objectContaining({ uid: 'negocio-1', tipo }),
-        ]);
-      },
-    );
+      await request(servidor())
+        .put(ruta)
+        .set(como('negocio-1'))
+        .send({ ...valores, recordatorioCita: 'si' })
+        .expect(400);
+    });
+    it.each([
+      'NUEVA_SOLICITUD',
+      'RESERVA_CANCELADA_CLIENTE',
+      'RECORDATORIO_CITA_NEGOCIO',
+    ])('PUT apaga %s solo en push y conserva aviso', async (tipo) => {
+      await request(servidor())
+        .put(ruta)
+        .set(como('negocio-1'))
+        .send({
+          nuevaSolicitud: false,
+          reservaCancelada: false,
+          recordatorioCita: false,
+        })
+        .expect(200);
+      db.sembrar('usuarios/negocio-1/tokens/t', {
+        token: 'web',
+        activo: true,
+        plataforma: 'web',
+      });
+      await app.get(NotificacionesService).notificar({
+        uid: 'negocio-1',
+        tipo,
+        titulo: 'Aviso',
+        cuerpo: 'Cuerpo',
+      });
+      expect(sendEachForMulticast).not.toHaveBeenCalled();
+      expect(db.documentos('notificaciones').map((d) => d.datos)).toEqual([
+        expect.objectContaining({ uid: 'negocio-1', tipo }),
+      ]);
+    });
     it.each([
       {},
       { nuevaSolicitud: true },

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   cuerpoNuevaSolicitud,
+  cuerpoRecordatorioCita,
+  cuerpoRecordatorioCitaNegocio,
   cuerpoReservaCanceladaPorCliente,
   cuerpoReservaCanceladaPorNegocio,
   cuerpoReservaConfirmada,
@@ -131,6 +133,33 @@ describe('notificaciones-texto.util (MVP-28)', () => {
       }),
     ).toBe(
       'Juan Pérez canceló su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00. El horario quedó libre.',
+    );
+  });
+
+  it('compone el recordatorio al cliente (HU-C79)', () => {
+    expect(
+      cuerpoRecordatorioCita({
+        folio: 'SRV-7KQ2MX',
+        servicio: 'Corte de cabello',
+        inicio: new Date('2026-11-25T16:00:00.000Z'),
+        zonaHoraria: ZONA,
+      }),
+    ).toBe(
+      'Recuerda tu cita SRV-7KQ2MX de Corte de cabello el 25/11/2026 a las 10:00.',
+    );
+  });
+
+  it('compone el recordatorio al negocio con el nombre del cliente (HU-N72)', () => {
+    expect(
+      cuerpoRecordatorioCitaNegocio({
+        cliente: 'Juan Pérez',
+        folio: 'SRV-7KQ2MX',
+        servicio: 'Corte de cabello',
+        inicio: new Date('2026-11-25T16:00:00.000Z'),
+        zonaHoraria: ZONA,
+      }),
+    ).toBe(
+      'Recuerda la cita SRV-7KQ2MX de Juan Pérez: Corte de cabello el 25/11/2026 a las 10:00.',
     );
   });
 });
