@@ -712,12 +712,12 @@ Es la colección central del flujo de reservas.
 
 ### Negocios destacados (HU-C26, BE#118)
 
-`GET /negocios/destacados` (pública, sin token, `{ items }` con la forma de `NegocioPublicoDto` de `GET /negocios`, sin paginación). **Propuesta vigente de T18, pendiente de decisión del PO**: no está confirmada. Las constantes están en `src/negocios/destacados.constantes.ts`:
+`GET /negocios/destacados` (pública, sin token, `{ items }` con la forma de `NegocioPublicoDto` de `GET /negocios`, sin paginación). Fórmula **confirmada por el PO el 24/11/2026 (T19)**. Las constantes están en `src/negocios/destacados.constantes.ts`:
 
 - `VENTANA_DESTACADOS_DIAS = 30`: cuentan las reservas con `estado == "completada"` y `completadaEn >= ahora - 30 días` (hora del servidor; no importa la fecha de la cita).
 - `MAX_DESTACADOS = 10`.
 - Orden: más Completadas primero; empate por nombre alfabético (sin distinguir mayúsculas ni acentos) y luego por id. Un negocio sin Completadas en la ventana no aparece; sin ninguno, `items` es `[]`.
-- Solo negocios que existen y tienen `visible == true` (RN-08, RN-10, RN-11, T10). La pausa de reservas no los oculta: `aceptaReservas` lo indica. Si un negocio vuelve a ser visible, reaparece.
+- Solo negocios que existen, tienen `visible == true` (RN-08, RN-10, RN-11, T10) y `tieneHorario == true` (T19). Se filtra antes del tope de 10, así que un negocio sin horario con muchas Completadas no ocupa un lugar. La pausa de reservas no los oculta: `aceptaReservas` lo indica (`false`). Si un negocio vuelve a ser visible o configura su horario, reaparece.
 - Consulta: `reservas` con `estado == "completada"` y `completadaEn >= desde`, con `select("negocioId")`, y los negocios con `getAll` en lotes de 100. No hay caché ni límite en la lectura: se leen todas las Completadas de 30 días en cada petición (suficiente para el tamaño actual). Si pesa, guardar el resultado unos minutos.
 - Eliminar la cuenta de un cliente (BE#116) no cambia el conteo: las reservas se conservan y no se lee `usuarios`.
 - Índice: `reservas` `estado ASC`, `completadaEn ASC` (sección 15); sin él Firestore rechaza la consulta aunque el emulador la acepte.

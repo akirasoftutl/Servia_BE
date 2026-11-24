@@ -1,5 +1,5 @@
-// Negocios destacados (HU-C26, BE#118). Propuesta vigente de T18, pendiente de
-// decisión del PO: no están confirmados. Si el PO los cambia, se cambian solo
+// Negocios destacados (HU-C26, BE#118). Fórmula confirmada por el PO el
+// 24/11/2026 (T19). Si el PO los cambia, se cambian solo
 // aquí y en docs/modelo-de-datos.md.
 
 /** Días hacia atrás, desde la hora del servidor, en que cuenta una reserva Completada (por `completadaEn`). */

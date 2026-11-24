@@ -49,7 +49,7 @@ export class NegociosPublicosController {
   @ApiOperation({
     summary: 'Negocios destacados (HU-C26)',
     description:
-      'Consulta pública sin token (RN-01). Solo negocios visibles y activos (RN-08, RN-10, RN-11, T10). Calcula, en cada petición, los negocios con más reservas Completadas en los últimos 30 días (por completadaEn, con la hora del servidor), del que tiene más al que tiene menos, hasta 10; el empate se rompe por nombre alfabético y luego por id. Un negocio sin Completadas en esa ventana no aparece; sin ninguno, items es []. Misma forma de cada negocio que GET /negocios (aceptaReservas incluido), sin paginación. Propuesta vigente de T18 (30 días, máximo 10), pendiente de decisión del PO.',
+      'Consulta pública sin token (RN-01). Solo negocios visibles (RN-08, RN-10, RN-11, T10) y con horario configurado (T19); uno con reservas pausadas sí aparece, con aceptaReservas false. Calcula, en cada petición, los negocios con más reservas Completadas en los últimos 30 días (por completadaEn, con la hora del servidor), del que tiene más al que tiene menos, hasta 10; el empate se rompe por nombre alfabético y luego por id. Un negocio sin Completadas en esa ventana no aparece; sin ninguno, items es []. Misma forma de cada negocio que GET /negocios (aceptaReservas incluido), sin paginación. Fórmula confirmada por el PO el 24/11/2026 (T19): 30 días, máximo 10.',
   })
   @ApiOkResponse({
     description: 'Negocios destacados; items puede estar vacío.',

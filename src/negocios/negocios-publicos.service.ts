@@ -109,7 +109,8 @@ export class NegociosPublicosService {
   /**
    * HU-C26: negocios visibles con más reservas Completadas en los últimos
    * VENTANA_DESTACADOS_DIAS (por `completadaEn`), hasta MAX_DESTACADOS.
-   * Propuesta vigente de T18, pendiente de decisión del PO. Se calcula en cada
+   * Fórmula confirmada por el PO el 24/11/2026 (T19); los negocios sin horario
+   * (`tieneHorario !== true`) no aparecen. Se calcula en cada
    * petición con una consulta por `estado` y `completadaEn` que solo trae
    * `negocioId` (índice en firestore.indexes.json); no hay caché (BE#118).
    */
@@ -147,9 +148,13 @@ export class NegociosPublicosService {
       await Promise.all(lotes.map((lote) => db.getAll(...lote)))
     ).flat();
     // RN-10, RN-11 y T10: solo negocios que existen y tienen visible == true.
+    // T19: sin horario (tieneHorario !== true) tampoco; se filtra antes del tope
+    // de MAX_DESTACADOS para que este solo cuente negocios elegibles.
     const candidatos = documentos.flatMap((doc) => {
       const datos = doc.exists ? doc.data() : undefined;
-      return datos?.visible === true && typeof datos.nombre === 'string'
+      return datos?.visible === true &&
+        datos.tieneHorario === true &&
+        typeof datos.nombre === 'string'
         ? [{ doc, datos, total: conteo.get(doc.id) ?? 0 }]
         : [];
     });
