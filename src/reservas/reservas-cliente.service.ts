@@ -18,15 +18,22 @@ import type {
 import type { UsuarioAutenticado } from '../comun/auth/usuario-autenticado.js';
 import { FirebaseService } from '../comun/firebase/firebase.service.js';
 import { leerDireccion } from '../negocios/direccion.util.js';
-import type { RespuestaDetalleReservaClienteDto } from './dto/respuesta-detalle-reserva-cliente.dto.js';
 import { DisponibilidadService } from '../negocios/disponibilidad.service.js';
+import type {
+  DiaDisponibilidadDto,
+  HoraDisponibilidadDto,
+} from '../negocios/dto/respuesta-disponibilidad.dto.js';
 import { NotificacionesService } from '../notificaciones/notificaciones.service.js';
 import { evaluarCancelacionCliente } from './cancelacion-cliente.util.js';
 import type { CrearReservaDto } from './dto/crear-reserva.dto.js';
+import type { DisponibilidadReprogramacionQueryDto } from './dto/disponibilidad-reprogramacion-query.dto.js';
+import type { RespuestaDetalleReservaClienteDto } from './dto/respuesta-detalle-reserva-cliente.dto.js';
 import type {
   ListarReservasClienteDto,
   VistaReservasCliente,
 } from './dto/listar-reservas-cliente.dto.js';
+import type { ReprogramarReservaDto } from './dto/reprogramar-reserva.dto.js';
+import type { RespuestaReprogramacionDto } from './dto/respuesta-reprogramacion.dto.js';
 import type { RespuestaReservaCreadaDto } from './dto/respuesta-reserva-creada.dto.js';
 import type {
   NegocioReservaClienteDto,
@@ -40,6 +47,7 @@ import {
 } from './estado-efectivo.util.js';
 import { fechaAUtc } from './fechas-reserva.util.js';
 import { generarFolio } from './folio.util.js';
+import { evaluarReprogramacionCliente } from './reprogramacion-cliente.util.js';
 
 /** RN-57: el negocio tiene hasta 2 horas para responder. */
 const PLAZO_RESPUESTA_MS = 2 * 60 * 60 * 1000;
@@ -133,6 +141,182 @@ export class ReservasClienteService {
     return respuesta;
   }
 
+  /**
+   * HU-C71 a HU-C73: relee y mueve una reserva propia en la misma transacción.
+   * El cliente y el negocio salen de la reserva leída, nunca del cuerpo.
+   * La regla de cuándo se puede mover está en `evaluarReprogramacionCliente`,
+   * la misma que usa el detalle (HU-C74).
+   */
+  async reprogramar(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+    dto: ReprogramarReservaDto,
+  ): Promise<RespuestaReprogramacionDto> {
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+    const inicio = new Date(dto.inicio);
+    if (Number.isNaN(inicio.getTime())) {
+      throw new BadRequestException('La fecha y hora de inicio no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const ref = db.collection('reservas').doc(id);
+    let anterior: Record<string, unknown> = {};
+    let servicioNombre = '';
+
+    const respuesta = await db
+      .runTransaction(async (tx) => {
+        const snapshot = await tx.get(ref);
+        const datos = snapshot.data() ?? {};
+        // RN-45: misma respuesta para inexistente y ajena, antes de evaluar reglas.
+        if (!snapshot.exists || datos.clienteUid !== clienteUid) {
+          throw new NotFoundException('La reserva no existe.');
+        }
+        const ahora = new Date();
+        const evaluacion = evaluarReprogramacionCliente(datos, ahora);
+        if (!evaluacion.reprogramable) {
+          throw new ConflictException(evaluacion.motivoNoReprogramable!);
+        }
+
+        const negocioId =
+          typeof datos.negocioId === 'string' ? datos.negocioId : '';
+        const servicioGuardado = servicioDe(datos.servicio);
+        const servicioId = dto.servicioId ?? servicioGuardado.id;
+
+        // Misma comprobación que al crear, excluyendo la reserva que se mueve:
+        // si solo la cambiamos 30 minutos, su propio intervalo no debe chocar.
+        const { servicioRef, servicio, fin } =
+          await this.disponibilidad.comprobarInicioEnTransaccion(
+            tx,
+            db,
+            negocioId,
+            servicioId,
+            inicio,
+            ahora,
+            id,
+          );
+
+        const inicioGuardado = fechaAUtc(datos.inicio);
+        if (
+          inicioGuardado?.getTime() === inicio.getTime() &&
+          servicioId === servicioGuardado.id
+        ) {
+          throw new BadRequestException(
+            'No hay cambios: elige otra fecha, otra hora u otro servicio.',
+          );
+        }
+
+        // D5/RN-57: la solicitud vuelve a esperar respuesta del negocio.
+        const venceEn = new Date(
+          Math.min(ahora.getTime() + PLAZO_RESPUESTA_MS, inicio.getTime()),
+        );
+        tx.update(ref, {
+          inicio,
+          fin,
+          servicio,
+          estado: 'pendiente',
+          venceEn,
+          actualizadaEn: ahora,
+          reprogramadaEn: ahora,
+        });
+        if (servicioId !== servicioGuardado.id) {
+          // D6: el servicio nuevo ya tiene reservas y no se puede eliminar.
+          tx.update(servicioRef, { tuvoReservas: true });
+        }
+        // Candado por negocio (D3, RN-40), igual que al crear.
+        tx.update(db.collection('negocios').doc(negocioId), {
+          actualizadoEn: FieldValue.serverTimestamp(),
+        });
+
+        anterior = datos;
+        servicioNombre = servicio.nombre;
+        return {
+          id,
+          folio: typeof datos.folio === 'string' ? datos.folio : '',
+          estado: 'pendiente' as const,
+          inicio: inicio.toISOString(),
+          fin: fin.toISOString(),
+          precio: servicio.precio,
+          duracionMin: servicio.duracionMin,
+          venceEn: venceEn.toISOString(),
+          reprogramadaEn: ahora.toISOString(),
+        } satisfies RespuestaReprogramacionDto;
+      })
+      .catch((error: unknown) => {
+        if (esTransaccionAbortada(error)) {
+          throw new ConflictException(
+            'El horario elegido ya no está disponible. Elige otro horario.',
+          );
+        }
+        throw error;
+      });
+
+    // HU-N69: el aviso va después de la transacción; un fallo solo se loguea.
+    try {
+      const inicioAnterior = fechaAUtc(anterior.inicio);
+      if (inicioAnterior && typeof anterior.negocioId === 'string') {
+        await this.notificaciones.avisarReservaReprogramada({
+          negocioId: anterior.negocioId,
+          clienteUid,
+          reservaId: id,
+          folio: respuesta.folio,
+          servicioNombre,
+          inicioAnterior,
+          inicioNuevo: inicio,
+        });
+      }
+    } catch (error) {
+      this.logger.error(
+        `No se pudo crear el aviso de reprogramación de la reserva ${id}.`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+    return respuesta;
+  }
+
+  /** HU-C72: disponibilidad para mover la reserva, sin contarla como ocupada. */
+  async consultarDisponibilidad(
+    usuario: UsuarioAutenticado | undefined,
+    id: string,
+    query: DisponibilidadReprogramacionQueryDto,
+  ): Promise<DiaDisponibilidadDto[] | HoraDisponibilidadDto[]> {
+    const clienteUid = usuario?.uid;
+    if (!clienteUid) {
+      throw new UnauthorizedException('Falta el token de sesión.');
+    }
+    if (!id || id.includes('/') || id.trim().length === 0) {
+      throw new BadRequestException('La reserva no es válida.');
+    }
+
+    const db = this.firebase.firestore();
+    const snapshot = await db.collection('reservas').doc(id).get();
+    const datos = snapshot.data() ?? {};
+    // RN-45: no revelar si la reserva es de otro cliente.
+    if (!snapshot.exists || datos.clienteUid !== clienteUid) {
+      throw new NotFoundException('La reserva no existe.');
+    }
+    const negocioId =
+      typeof datos.negocioId === 'string' ? datos.negocioId : '';
+    const servicioId = query.servicioId ?? servicioDe(datos.servicio).id;
+    if (!negocioId || !servicioId) {
+      throw new NotFoundException(
+        'Servicio no encontrado o no está disponible.',
+      );
+    }
+
+    return this.disponibilidad.consultar(
+      negocioId,
+      servicioId,
+      query.fecha,
+      id,
+    );
+  }
+
   /** Detalle propio (RN-45), con vencimiento efectivo al leer (RN-58, D5). */
   async obtenerDetalle(
     usuario: UsuarioAutenticado | undefined,
@@ -160,6 +344,7 @@ export class ReservasClienteService {
     const ahora = new Date();
     const estado = estadoEfectivo(datos, ahora);
     const cancelacion = evaluarCancelacionCliente(datos, ahora);
+    const reprogramacion = evaluarReprogramacionCliente(datos, ahora);
     const negocioId =
       typeof datos.negocioId === 'string' ? datos.negocioId : '';
     const negocioSnapshot = negocioId
@@ -192,6 +377,9 @@ export class ReservasClienteService {
         mostrarMotivo && typeof datos.motivo === 'string' ? datos.motivo : null,
       cancelable: cancelacion.cancelable,
       cancelableHasta: cancelacion.cancelableHasta,
+      reprogramable: reprogramacion.reprogramable,
+      reprogramableHasta: reprogramacion.reprogramableHasta,
+      motivoNoReprogramable: reprogramacion.motivoNoReprogramable,
     };
   }
 

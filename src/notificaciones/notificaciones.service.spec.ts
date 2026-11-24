@@ -771,4 +771,55 @@ describe('NotificacionesService avisos al negocio (MVP-29)', () => {
         'Juan Pérez canceló su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00. El horario quedó libre.',
     });
   });
+
+  it('avisa solo al negocio con las fechas anterior y nueva al reprogramar (HU-N69)', async () => {
+    const { db, servicio } = preparar();
+    db.sembrar('negocios/n1', { zonaHoraria: 'America/Mexico_City' });
+    db.sembrar('usuarios/c1', { nombre: 'Juan Pérez' });
+
+    await servicio.avisarReservaReprogramada({
+      negocioId: 'n1',
+      clienteUid: 'c1',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicioAnterior: new Date('2026-11-10T16:00:00.000Z'),
+      inicioNuevo: new Date('2026-11-11T16:00:00.000Z'),
+    });
+
+    const avisos = db.documentos('notificaciones');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].datos).toMatchObject({
+      uid: 'n1',
+      tipo: 'RESERVA_REPROGRAMADA',
+      reservaId: 'r1',
+      titulo: 'Reserva reprogramada',
+      cuerpo:
+        'Juan Pérez cambió su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00 al 11/11/2026 a las 10:00. La solicitud espera tu respuesta.',
+    });
+  });
+
+  it('usa un nombre genérico si no encuentra al cliente y el aviso no se pierde', async () => {
+    const { db, servicio } = preparar();
+    db.sembrar('negocios/n1', { zonaHoraria: 'America/Mexico_City' });
+
+    await servicio.avisarReservaReprogramada({
+      negocioId: 'n1',
+      clienteUid: 'c-desconocido',
+      reservaId: 'r1',
+      folio: 'SRV-7KQ2MX',
+      servicioNombre: 'Corte',
+      inicioAnterior: new Date('2026-11-10T16:00:00.000Z'),
+      inicioNuevo: new Date('2026-11-11T16:00:00.000Z'),
+    });
+
+    const avisos = db.documentos('notificaciones');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].datos).toMatchObject({
+      uid: 'n1',
+      tipo: 'RESERVA_REPROGRAMADA',
+      cuerpo:
+        'Un cliente cambió su reserva SRV-7KQ2MX de Corte del 10/11/2026 a las 10:00 al 11/11/2026 a las 10:00. La solicitud espera tu respuesta.',
+    });
+  });
 });

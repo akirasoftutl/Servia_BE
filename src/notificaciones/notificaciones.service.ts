@@ -35,6 +35,7 @@ import {
   cuerpoReservaCanceladaPorNegocio,
   cuerpoReservaConfirmada,
   cuerpoReservaRechazada,
+  cuerpoReservaReprogramada,
   cuerpoReservaVencida,
   cuerpoSolicitudRegistrada,
 } from './notificaciones-texto.util.js';
@@ -102,6 +103,17 @@ export interface AvisoReservaCanceladaPorCliente {
   folio: string;
   servicioNombre: string;
   inicio: Date;
+}
+
+/** Aviso al negocio cuando el cliente mueve una reserva (HU-N69). */
+export interface AvisoReservaReprogramada {
+  negocioId: string;
+  clienteUid: string;
+  reservaId: string;
+  folio: string;
+  servicioNombre: string;
+  inicioAnterior: Date;
+  inicioNuevo: Date;
 }
 
 interface CursorNotificaciones {
@@ -471,6 +483,30 @@ export class NotificacionesService {
         folio: datos.folio,
         servicio: datos.servicioNombre,
         inicio: datos.inicio,
+        zonaHoraria,
+      }),
+    });
+  }
+
+  /** Aviso al negocio cuando el cliente reprograma su reserva (HU-N69). */
+  async avisarReservaReprogramada(
+    datos: AvisoReservaReprogramada,
+  ): Promise<void> {
+    const [zonaHoraria, cliente] = await Promise.all([
+      this.zonaHorariaDelNegocio(datos.negocioId),
+      this.nombreDelCliente(datos.clienteUid),
+    ]);
+    await this.notificar({
+      uid: datos.negocioId,
+      tipo: 'RESERVA_REPROGRAMADA',
+      reservaId: datos.reservaId,
+      titulo: 'Reserva reprogramada',
+      cuerpo: cuerpoReservaReprogramada({
+        cliente,
+        folio: datos.folio,
+        servicio: datos.servicioNombre,
+        inicioAnterior: datos.inicioAnterior,
+        inicioNuevo: datos.inicioNuevo,
         zonaHoraria,
       }),
     });

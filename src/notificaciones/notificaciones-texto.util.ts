@@ -105,3 +105,20 @@ export function cuerpoReservaCanceladaPorCliente(datos: DatosCita & {
   const cita = formatearFechaHoraLocal(datos.inicio, datos.zonaHoraria);
   return `${datos.cliente} canceló su reserva ${datos.folio} de ${datos.servicio} del ${cita.fecha} a las ${cita.hora}. El horario quedó libre.`;
 }
+
+/** Texto del aviso al negocio cuando el cliente reprograma (HU-N69). */
+export function cuerpoReservaReprogramada(datos: {
+  cliente: string;
+  folio: string;
+  servicio: string;
+  inicioAnterior: Date;
+  inicioNuevo: Date;
+  zonaHoraria: string;
+}): string {
+  const anterior = formatearFechaHoraLocal(
+    datos.inicioAnterior,
+    datos.zonaHoraria,
+  );
+  const nuevo = formatearFechaHoraLocal(datos.inicioNuevo, datos.zonaHoraria);
+  return `${datos.cliente} cambió su reserva ${datos.folio} de ${datos.servicio} del ${anterior.fecha} a las ${anterior.hora} al ${nuevo.fecha} a las ${nuevo.hora}. La solicitud espera tu respuesta.`;
+}

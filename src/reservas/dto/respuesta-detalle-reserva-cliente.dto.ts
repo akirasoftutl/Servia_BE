@@ -66,4 +66,29 @@ export class RespuestaDetalleReservaClienteDto extends OmitType(
     example: '2026-11-09T16:00:00.000Z',
   })
   cancelableHasta!: string | null;
+
+  @ApiProperty({
+    description:
+      'Si el cliente puede reprogramar ahora (HU-C74); misma regla propuesta que PATCH /reservas/mias/:id/reprogramar: solo confirmadas hasta 24 horas antes.',
+    example: false,
+  })
+  reprogramable!: boolean;
+
+  @ApiProperty({
+    description:
+      'Último instante en que se puede reprogramar, en UTC ISO 8601: inicio menos 24 horas si está confirmada. null si el estado no lo permite.',
+    type: String,
+    nullable: true,
+    example: '2026-11-09T16:00:00.000Z',
+  })
+  reprogramableHasta!: string | null;
+
+  @ApiProperty({
+    description:
+      'Motivo en español cuando no se puede reprogramar (HU-C74); null cuando sí se puede.',
+    type: String,
+    nullable: true,
+    example: 'Esta reserva ya no se puede cambiar porque está cancelada.',
+  })
+  motivoNoReprogramable!: string | null;
 }
