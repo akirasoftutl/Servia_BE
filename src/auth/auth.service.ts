@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -36,7 +37,7 @@ export function normalizarPalabrasClave(texto?: string): string[] {
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
-  constructor(private readonly firebase: FirebaseService) { }
+  constructor(private readonly firebase: FirebaseService) {}
 
   /**
    * Registra una nueva cuenta de negocio (POST /auth/registro/negocio).
@@ -137,7 +138,9 @@ export class AuthService {
 
       try {
         await auth.deleteUser(uid);
-        this.logger.log(`Rollback completado: usuario ${uid} eliminado de Firebase Auth.`);
+        this.logger.log(
+          `Rollback completado: usuario ${uid} eliminado de Firebase Auth.`,
+        );
       } catch (rollbackError) {
         this.logger.error(
           `Fallo crítico durante el rollback de ${uid} en Firebase Auth:`,
@@ -281,5 +284,79 @@ export class AuthService {
     }
 
     return respuesta;
+  }
+
+  /**
+   * Prepara el perfil de una cuenta que entró con Google (POST /auth/google).
+   * El frontend llama a esta ruta cuando GET /auth/yo responde 401: el usuario
+   * ya existe en Authentication pero todavía no tiene usuarios/{uid}.
+   * Los datos vienen del ID token verificado por el guard, no del cliente.
+   */
+  async asegurarPerfilGoogle(
+    usuario: UsuarioAutenticado,
+  ): Promise<RespuestaYoDto> {
+    if (usuario.proveedor !== 'google.com') {
+      throw new ForbiddenException(
+        'Esta ruta solo aplica a cuentas de Google.',
+      );
+    }
+    if (!usuario.correo) {
+      throw new BadRequestException(
+        'La cuenta de Google no trae un correo verificable.',
+      );
+    }
+    if (usuario.correoVerificado === false) {
+      throw new ForbiddenException('Necesitas verificar tu correo de Google.');
+    }
+
+    const auth = this.firebase.auth();
+    const referencia = this.firebase
+      .firestore()
+      .collection('usuarios')
+      .doc(usuario.uid);
+    const documento = await referencia.get();
+
+    if (documento.exists) {
+      const datos = documento.data() ?? {};
+      if (datos.activo === false) {
+        throw new ForbiddenException(
+          'La cuenta está desactivada y no puede usar el sistema.',
+        );
+      }
+      const tipo = (datos.tipo ?? usuario.tipo) as TipoCuenta | undefined;
+      if (tipo !== 'cliente') {
+        throw new ForbiddenException('Esta app es solo para clientes.');
+      }
+      return {
+        uid: usuario.uid,
+        nombre: (datos.nombre as string | undefined) ?? '',
+        correo: (datos.correo as string | undefined) ?? usuario.correo,
+        tipo: 'cliente',
+      };
+    }
+
+    const correo = usuario.correo.trim().toLowerCase();
+    const nombre =
+      usuario.nombre?.trim() || correo.split('@')[0] || 'Cliente de Servia';
+    const datosUsuario = {
+      tipo: 'cliente',
+      nombre: nombre.slice(0, 100),
+      correo,
+      telefono: '',
+      activo: true,
+      creadoEn: FieldValue.serverTimestamp(),
+      actualizadoEn: FieldValue.serverTimestamp(),
+    };
+
+    await auth.setCustomUserClaims(usuario.uid, { tipo: 'cliente' });
+    await referencia.set(datosUsuario);
+
+    this.logger.log(`Perfil de Google creado para ${usuario.uid}`);
+    return {
+      uid: usuario.uid,
+      nombre: datosUsuario.nombre,
+      correo,
+      tipo: 'cliente',
+    };
   }
 }

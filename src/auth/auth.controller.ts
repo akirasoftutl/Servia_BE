@@ -82,6 +82,26 @@ export class AuthController {
     return this.authService.registrarCliente(dto);
   }
 
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Preparar el perfil de cliente de una cuenta de Google',
+    description:
+      'Crea usuarios/{uid} y el claim tipo: cliente la primera vez que una cuenta de Google entra a la app. El nombre y el correo se toman del ID token ya verificado, no del cuerpo de la petición.',
+  })
+  @ApiOkResponse({
+    description: 'Perfil listo para usar.',
+    type: RespuestaYoDto,
+  })
+  @ApiForbiddenResponse({
+    description: '403: El proveedor no es Google o la cuenta no es de cliente.',
+  })
+  async asegurarPerfilGoogle(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<RespuestaYoDto> {
+    return this.authService.asegurarPerfilGoogle(usuario);
+  }
+
   @Get('yo')
   @ApiOperation({
     summary: 'Obtener los datos del usuario autenticado',

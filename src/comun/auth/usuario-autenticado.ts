@@ -8,4 +8,8 @@ export interface UsuarioAutenticado {
   // Custom claim que se pone al registrar la cuenta (MVP-01 y MVP-02).
   // Puede faltar en cuentas creadas a mano en la consola de Firebase.
   tipo?: TipoCuenta;
+  // Datos del ID token que usa el alta de cuentas de Google.
+  nombre?: string;
+  proveedor?: string;
+  correoVerificado?: boolean;
 }

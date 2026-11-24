@@ -78,13 +78,11 @@ describe('FirebaseAuthGuard', () => {
   });
 
   it('deja el uid, el correo y el tipo de cuenta en la petición', async () => {
-    const verifyIdToken = vi
-      .fn()
-      .mockResolvedValue({
-        uid: 'u1',
-        email: 'ana@correo.com',
-        tipo: 'negocio',
-      });
+    const verifyIdToken = vi.fn().mockResolvedValue({
+      uid: 'u1',
+      email: 'ana@correo.com',
+      tipo: 'negocio',
+    });
     const { ctx, peticion } = contexto('Bearer bueno');
     await expect(crearGuard({ verifyIdToken }).canActivate(ctx)).resolves.toBe(
       true,
@@ -94,6 +92,26 @@ describe('FirebaseAuthGuard', () => {
       uid: 'u1',
       correo: 'ana@correo.com',
       tipo: 'negocio',
+    });
+  });
+
+  it('guarda nombre, proveedor y verificación del correo cuando vienen en el token', async () => {
+    const verifyIdToken = vi.fn().mockResolvedValue({
+      uid: 'g1',
+      email: 'ana@gmail.com',
+      name: 'Ana Pérez',
+      email_verified: true,
+      firebase: { sign_in_provider: 'google.com' },
+    });
+    const { ctx, peticion } = contexto('Bearer bueno');
+    await expect(crearGuard({ verifyIdToken }).canActivate(ctx)).resolves.toBe(
+      true,
+    );
+    expect(peticion.usuario).toMatchObject({
+      uid: 'g1',
+      nombre: 'Ana Pérez',
+      proveedor: 'google.com',
+      correoVerificado: true,
     });
   });
 });
