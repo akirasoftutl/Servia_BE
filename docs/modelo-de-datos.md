@@ -39,6 +39,8 @@ usuarios/{uid}
 
 categorias/{id}
 
+categoriasServicio/{id}
+
 negocios/{id}
     ├── servicios/{id}
     ├── horario/semana
@@ -263,7 +265,53 @@ Sector **Belleza y Bienestar Lifestyle** (D7, aprobado por el PO el 06/10/2026).
 | `fitness` | Fitness y Acondicionamiento Físico | 4 |
 | `maquillaje-imagen` | Maquillaje e Imagen Personal | 5 |
 
+Las categorías de servicio (HU-N28, T18) salen de otro catálogo, `categoriasServicio/{id}` (sección 6.1). **`categorias` no cambia** (D7).
+
 **Pendiente del PO:** decidir si el negocio elige solo la categoría o también una subcategoría. Si elige subcategoría, se agrega `subcategorias` (array de `{ id, nombre }`) a cada categoría y `subcategoriaId` al negocio; el filtro de búsqueda sigue siendo por `categoriaId`.
+
+---
+
+## 6.1 `categoriasServicio/{id}`
+
+Catálogo de categorías para clasificar los **servicios** de un negocio (HU-N28, HU-N31 a HU-N34, T18, Servia_BE#120). Depende de la categoría del negocio de D7: cada categoría de servicio pertenece a una de las 5 de `categorias`, que **no cambia**. Solo la API lee y escribe (T3); `firestore.rules` lo cierra a las apps.
+
+### Campos
+
+| Campo | Tipo | Requerido | Descripción |
+|---|---|---:|---|
+| `categoriaId` | string | Sí | ID de la categoría del negocio (`categorias/{id}`) a la que pertenece. |
+| `nombre` | string | Sí | Nombre visible. |
+| `orden` | number | Sí | Orden de presentación dentro de su categoría del negocio. |
+| `activo` | boolean | Sí | Si se puede asignar a un servicio. |
+| `creadoEn` | timestamp | Sí | Fecha de creación. |
+
+### Ejemplo
+
+```json
+{
+  "categoriaId": "cabello-barba",
+  "nombre": "Corte de caballero",
+  "orden": 1,
+  "activo": true,
+  "creadoEn": "Timestamp"
+}
+```
+
+### Catálogo inicial
+
+Propuesta del equipo y de la issue Servia_BE#120, **confirmada por el PO** («lo recomendado», 24/11/2026) a falta de la revisión de Codex. Vive solo en `CATEGORIAS_SERVICIO_INICIALES` (`src/negocios/categorias-servicio.util.ts`). Se siembra con el mismo mecanismo que `categorias`: la primera vez que se consulta `GET /categorias-servicio` (o al asignar una categoría) si la colección está vacía, y con `src/negocios/scripts/sembrar-categorias.ts`; el sembrado usa `merge`, no pisa los cambios de nombre u orden hechos a mano.
+
+| Categoría del negocio | ID → `nombre` (orden 1, 2, ...) |
+|---|---|
+| `cabello-barba` | `corte-caballero` Corte de caballero · `corte-dama` Corte y peinado de dama · `barba-afeitado` Barba y afeitado · `color-alaciado` Color y alaciado · `tratamiento-capilar` Tratamientos capilares |
+| `estetica-facial-corporal` | `masajes-relajacion` Masajes y relajación · `limpieza-facial` Limpieza y cuidado facial · `depilacion` Depilación · `tratamiento-corporal` Tratamientos corporales |
+| `unas-pestanas-cejas` | `manicura-pedicura` Manicura y pedicura · `unas-acrilico-gel` Uñas acrílicas y gel · `cejas` Cejas y microblading · `pestanas` Pestañas |
+| `fitness` | `clases-grupales` Clases grupales · `entrenamiento-personal` Entrenamiento personal · `yoga-pilates` Yoga y pilates · `baile-danza` Baile y danza |
+| `maquillaje-imagen` | `maquillaje-eventos` Maquillaje para eventos · `peinados-eventos` Peinados para eventos · `asesoria-imagen` Asesoría de imagen · `clases-automaquillaje` Clases de automaquillaje |
+
+### Consulta
+
+`GET /categorias-servicio?categoriaId=<id>` (pública) devuelve `[{ id, nombre, categoriaId, orden }]` de las activas, ordenadas por `orden`; con `categoriaId`, solo las de esa categoría del negocio (404 si no existe); sin él, todas (ordenadas por `orden`, y dentro de un mismo `orden` en el orden que devuelva Firestore). Se consulta por `activo` y se ordena en memoria: **no necesita índice compuesto**.
 
 ---
 
@@ -497,6 +545,8 @@ Representa los servicios ofrecidos por un negocio.
 | `duracionMin` | number | Sí | Duración en minutos. Debe ser mayor que 0 (RN-20). |
 | `activo` | boolean | Sí | Indica si puede reservarse. |
 | `tuvoReservas` | boolean | Sí | Indica si el servicio tiene historial de reservas. |
+| `categoriaServicioId` | string \| null | No | ID de `categoriasServicio/{id}` (HU-N28). Los servicios anteriores no lo tienen y la API lo lee como `null`, sin migración. |
+| `categoriaPersonalizada` | string \| null | No | Categoría escrita por el negocio (HU-N34), hasta 40 caracteres, recortada. Excluyente con `categoriaServicioId`. No entra en ningún filtro ni en `palabrasClave`. |
 | `imagenes` | array | No | Imágenes del servicio: `[{ id, url }]`, en orden de subida, hasta 3 (HU-N27, T18, BE#114). Los servicios anteriores no tienen el campo y la API los lee como `[]`, sin migración. |
 | `creadoEn` | timestamp | Sí | Fecha de creación. |
 | `actualizadoEn` | timestamp | Sí | Última actualización. |
@@ -511,6 +561,8 @@ Representa los servicios ofrecidos por un negocio.
   "duracionMin": 60,
   "activo": true,
   "tuvoReservas": false,
+  "categoriaServicioId": "corte-caballero",
+  "categoriaPersonalizada": null,
   "imagenes": [
     {
       "id": "9f4c2a1e-7b3d-4c8a-9e2f-1a2b3c4d5e6f",
@@ -543,6 +595,17 @@ Representa los servicios ofrecidos por un negocio.
 - Quitar una imagen borra el archivo. **Eliminar el servicio** (solo si nunca tuvo reservas, D6, RN-23) borra también todos sus archivos; con reservas sigue respondiendo 409 y no toca nada. **Desactivarlo** no borra nada (RN-24). Si el servicio tiene imágenes y Supabase no está configurado, eliminarlo responde 503 sin borrar nada, para no dejar archivos sin dueño.
 - Se devuelven como `imagenes: [{ id, url }]` en `GET /negocios/mio/servicios`, `GET /negocios/mio/servicios/{id}` (y las respuestas de editar y cambiar el estado), `GET /negocios/{id}/servicios` y `GET /negocios/{id}/servicios/{servicioId}`; `[]` si no hay. Es un campo nuevo aditivo: no cambia ni quita ninguno anterior. Las rutas públicas siguen mostrando solo servicios activos de negocios visibles (RN-11, RN-16, RN-21).
 - La reserva guarda su propia copia congelada del servicio (nombre, precio y duración, D6) y **no** incluye ni lee las imágenes: subir, quitar o eliminar imágenes no cambia ninguna reserva.
+
+### Categoría del servicio (HU-N28, HU-N31 a HU-N34, T18, BE#120)
+
+- **Opcional.** Un servicio sin categoría sigue siendo válido y reservable; los anteriores se leen con `null` en los dos campos, sin migración (propuesta de la issue, confirmada por el PO).
+- `POST /negocios/mio/servicios` y `PUT /negocios/mio/servicios/{id}` aceptan `categoriaServicioId` (id del catálogo o `null`) y `categoriaPersonalizada` (texto de hasta 40 caracteres sin espacios al inicio ni al final, o `null`). En el PUT, **ausente = no cambia; `null` = la quita**. PUT usa `update` sobre el servicio: conserva `imagenes`, `tuvoReservas` y todo lo no enviado.
+- **400** en español si el `categoriaServicioId` no existe o está inactivo, si **no pertenece a la categoría del negocio** (`negocios/{uid}.categoriaId`, la de D7), si el texto pasa de 40 caracteres o es solo espacios, o si el servicio quedaría con las dos a la vez (son excluyentes). Cambiar de una a otra exige quitar la anterior en la misma petición (`{ "categoriaServicioId": "x", "categoriaPersonalizada": null }`). Nada se escribe si falla.
+- Solo el negocio dueño (RN-15): un servicio de otro negocio responde 404. La categoría solo se revalida cuando se envía el `categoriaServicioId`; guardar otros campos no la revisa.
+- Se devuelven `categoriaServicio: { id, nombre } | null` y `categoriaPersonalizada: string | null` en `GET /negocios/mio/servicios`, `GET /negocios/mio/servicios/{id}` (y las respuestas de crear, editar y cambiar el estado), `GET /negocios/{id}/servicios` y `GET /negocios/{id}/servicios/{servicioId}`. El **nombre sale del catálogo al leer**, no se copia al servicio (renombrar la categoría se ve en todos). Son campos nuevos aditivos. Las rutas públicas siguen mostrando solo servicios activos de negocios visibles (RN-11, RN-16, RN-21).
+- **Si el negocio cambia su categoría** (`PUT /negocios/mio`): la API, en el mismo lote que guarda el perfil, deja `categoriaServicioId: null` en todos sus servicios y conserva `categoriaPersonalizada` (propuesta de la issue, confirmada por el PO; la alternativa era bloquear el cambio).
+- **No cambia la búsqueda global** (`palabrasClave`, MVP-14) ni `GET /negocios`: ninguna categoría de servicio entra en un filtro. `GET /categorias` tampoco cambia.
+- La reserva guarda su copia congelada del servicio (nombre, precio y duración, D6) y **no** incluye la categoría: la issue no pide congelarla. **Por confirmar con el PO** si debe copiarse a la reserva.
 
 ---
 
@@ -774,7 +837,12 @@ usuarios
 
 categorias
    │
-   └── 1:N negocios
+   ├── 1:N negocios
+   └── 1:N categoriasServicio
+
+categoriasServicio
+   │
+   └── 1:N servicios (por `categoriaServicioId`, opcional)
 
 negocios
    │
@@ -925,6 +993,8 @@ firestore.indexes.json
 ```
 
 Los índices de `creadoEn DESC` (HU-C21) hay que desplegarlos con `firebase deploy --only firestore` antes de usar `orden=recientes` en un proyecto real: el emulador no valida índices y Firestore rechaza la consulta si faltan. El desempate por `__name__` usa el sentido del último campo, así que no se declara.
+
+Las categorías de servicio (BE#120) no agregan ningún índice: `categoriasServicio` se consulta solo por `activo` y se ordena en memoria, y los servicios se leen por su ruta o por `activo`, como antes.
 
 Índices previstos:
 
