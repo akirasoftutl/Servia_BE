@@ -465,4 +465,220 @@ describe('AuthService', () => {
       expect(setCustomUserClaimsMock).not.toHaveBeenCalled();
     });
   });
+
+  describe('asegurarNegocioGoogle', () => {
+    const usuarioGoogle: UsuarioAutenticado = {
+      uid: 'google-neg',
+      correo: 'Dueno@Gmail.com',
+      nombre: 'Taller de Ana',
+      proveedor: 'google.com',
+      correoVerificado: true,
+    };
+
+    function crearServicio(
+      perfil: { existe: boolean; datos?: Record<string, unknown> } = {
+        existe: false,
+      },
+    ) {
+      const refs: Record<string, { ruta: string }> = {};
+      const setMock = vi.fn();
+      const getMock = vi.fn().mockResolvedValue({
+        exists: perfil.existe,
+        data: () => perfil.datos,
+      });
+      const claimsMock = vi.fn().mockResolvedValue(undefined);
+      const db = {
+        collection: (nombre: string) => ({
+          doc: (id: string) => (refs[nombre] ??= { ruta: `${nombre}/${id}` }),
+        }),
+        runTransaction: vi.fn(async (fn: (t: unknown) => Promise<unknown>) =>
+          fn({ get: getMock, set: setMock }),
+        ),
+      };
+      const servicio = new AuthService({
+        auth: () => ({ setCustomUserClaims: claimsMock }),
+        firestore: () => db,
+      } as unknown as FirebaseService);
+      return { servicio, setMock, claimsMock, db };
+    }
+
+    it('primera vez: crea usuario, negocio y claim, con nuevaCuenta true', async () => {
+      const { servicio, setMock, claimsMock } = crearServicio();
+
+      const resultado = await servicio.asegurarNegocioGoogle(usuarioGoogle);
+
+      expect(setMock).toHaveBeenCalledTimes(2);
+      const [refUsuario, datosUsuario] = setMock.mock.calls[0];
+      const [refNegocio, datosNegocio] = setMock.mock.calls[1];
+      expect(refUsuario.ruta).toBe('usuarios/google-neg');
+      expect(refNegocio.ruta).toBe('negocios/google-neg');
+      expect(datosUsuario).toMatchObject({
+        tipo: 'negocio',
+        nombre: 'Taller de Ana',
+        correo: 'dueno@gmail.com',
+        telefono: '',
+        activo: true,
+      });
+      expect(datosNegocio).toMatchObject({
+        uidDueno: 'google-neg',
+        nombre: 'Taller de Ana',
+        telefono: '',
+        correoContacto: 'dueno@gmail.com',
+        zonaHoraria: 'America/Mexico_City',
+        activo: true,
+        perfilCompleto: false,
+        visible: false,
+        aceptaReservas: true,
+        tieneHorario: false,
+        serviciosActivos: 0,
+        palabrasClave: ['taller', 'de', 'ana'],
+      });
+      expect(claimsMock).toHaveBeenCalledWith('google-neg', {
+        tipo: 'negocio',
+      });
+      expect(resultado).toEqual({
+        uid: 'google-neg',
+        nombre: 'Taller de Ana',
+        correo: 'dueno@gmail.com',
+        tipo: 'negocio',
+        negocioId: 'google-neg',
+        nuevaCuenta: true,
+      });
+    });
+
+    it('usa «Mi negocio» si la cuenta de Google no trae nombre', async () => {
+      const { servicio, setMock } = crearServicio();
+
+      const resultado = await servicio.asegurarNegocioGoogle({
+        ...usuarioGoogle,
+        nombre: '   ',
+      });
+
+      expect(resultado.nombre).toBe('Mi negocio');
+      expect(setMock.mock.calls[1][1]).toMatchObject({ nombre: 'Mi negocio' });
+    });
+
+    it('segunda vez: devuelve el mismo perfil sin escribir ni pisar datos', async () => {
+      const { servicio, setMock, claimsMock } = crearServicio({
+        existe: true,
+        datos: {
+          tipo: 'negocio',
+          nombre: 'Nombre ya editado',
+          correo: 'dueno@gmail.com',
+          activo: true,
+        },
+      });
+
+      const resultado = await servicio.asegurarNegocioGoogle({
+        ...usuarioGoogle,
+        tipo: 'negocio',
+      });
+
+      expect(resultado).toEqual({
+        uid: 'google-neg',
+        nombre: 'Nombre ya editado',
+        correo: 'dueno@gmail.com',
+        tipo: 'negocio',
+        negocioId: 'google-neg',
+        nuevaCuenta: false,
+      });
+      expect(setMock).not.toHaveBeenCalled();
+      expect(claimsMock).not.toHaveBeenCalled();
+    });
+
+    it('segunda vez con un token sin claim: repara el claim sin escribir documentos', async () => {
+      const { servicio, setMock, claimsMock } = crearServicio({
+        existe: true,
+        datos: { tipo: 'negocio', nombre: 'N', correo: 'a@b.c', activo: true },
+      });
+
+      await servicio.asegurarNegocioGoogle(usuarioGoogle);
+
+      expect(claimsMock).toHaveBeenCalledWith('google-neg', {
+        tipo: 'negocio',
+      });
+      expect(setMock).not.toHaveBeenCalled();
+    });
+
+    it('rechaza con 403 una cuenta que ya es de cliente, sin escribir', async () => {
+      const { servicio, setMock, claimsMock } = crearServicio({
+        existe: true,
+        datos: { tipo: 'cliente', activo: true },
+      });
+
+      const intento = servicio.asegurarNegocioGoogle(usuarioGoogle);
+
+      await expect(intento).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(intento).rejects.toThrow(
+        'Esta cuenta ya está registrada como cliente. Usa otro correo para tu negocio.',
+      );
+      expect(setMock).not.toHaveBeenCalled();
+      expect(claimsMock).not.toHaveBeenCalled();
+    });
+
+    it('rechaza con 403 un proveedor que no es Google, sin abrir transacción', async () => {
+      const { servicio, db } = crearServicio();
+
+      await expect(
+        servicio.asegurarNegocioGoogle({
+          ...usuarioGoogle,
+          proveedor: 'password',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(db.runTransaction).not.toHaveBeenCalled();
+    });
+
+    it('rechaza con 403 un token sin correo', async () => {
+      const { servicio, db } = crearServicio();
+
+      await expect(
+        servicio.asegurarNegocioGoogle({ ...usuarioGoogle, correo: undefined }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(db.runTransaction).not.toHaveBeenCalled();
+    });
+
+    it('rechaza con 403 un correo de Google sin verificar', async () => {
+      const { servicio, db } = crearServicio();
+
+      await expect(
+        servicio.asegurarNegocioGoogle({
+          ...usuarioGoogle,
+          correoVerificado: false,
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(db.runTransaction).not.toHaveBeenCalled();
+    });
+
+    it('rechaza con 403 una cuenta desactivada (RN-08)', async () => {
+      const { servicio, setMock, claimsMock } = crearServicio({
+        existe: true,
+        datos: { tipo: 'negocio', activo: false },
+      });
+
+      await expect(
+        servicio.asegurarNegocioGoogle({ ...usuarioGoogle, tipo: 'negocio' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(setMock).not.toHaveBeenCalled();
+      expect(claimsMock).not.toHaveBeenCalled();
+    });
+
+    it('toma los datos solo del token: el único parámetro es el usuario verificado', async () => {
+      const { servicio, setMock } = crearServicio();
+
+      // Un tercer argumento (cuerpo falso) no puede cambiar lo que se guarda.
+      await (
+        servicio.asegurarNegocioGoogle as (...a: unknown[]) => Promise<unknown>
+      ).call(servicio, usuarioGoogle, {
+        nombre: 'Falso',
+        correo: 'falso@x.com',
+        tipo: 'cliente',
+      });
+
+      expect(setMock.mock.calls[0][1]).toMatchObject({
+        nombre: 'Taller de Ana',
+        correo: 'dueno@gmail.com',
+        tipo: 'negocio',
+      });
+    });
+  });
 });
