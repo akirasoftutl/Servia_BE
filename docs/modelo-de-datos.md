@@ -93,6 +93,16 @@ El documento utiliza como ID el mismo `uid` entregado por Firebase Authenticatio
 - La API valida el custom claim `tipo` para proteger endpoints específicos de cliente o negocio.
 - Un usuario no puede modificar directamente su documento desde las aplicaciones.
 
+### Autenticación con Google (cliente y negocio)
+
+Una cuenta de Google ya existe en Firebase Authentication cuando llega a la API, pero no tiene `usuarios/{uid}` ni claim `tipo`. Cada app llama a su ruta tras iniciar sesión; ambas son idempotentes, toman nombre y correo solo del ID token verificado (nunca del cuerpo) y exigen `firebase.sign_in_provider = google.com`.
+
+- `POST /auth/google` (app de clientes): crea `usuarios/{uid}` con `tipo: cliente` y el claim. Si la cuenta es de negocio, 403.
+- `POST /auth/google/negocio` (panel del negocio, sin cuerpo): responde 200 con `RespuestaYoDto` más `nuevaCuenta`.
+  - Primera vez (`nuevaCuenta: true`): en una transacción crea `usuarios/{uid}` con `tipo: negocio` y `negocios/{uid}` con los mismos valores iniciales que el registro con contraseña (`perfilCompleto: false`, `visible: false`, `telefono: ''`, `zonaHoraria` y demás), con el nombre de la cuenta de Google como nombre provisional del negocio («Mi negocio» si no trae uno). Después fija el claim `tipo: negocio`.
+  - Cuenta de negocio existente (`nuevaCuenta: false`): devuelve el mismo perfil sin escribir ni pisar datos; solo repara el claim si el token no lo trae.
+  - 403 con mensaje en español si el proveedor no es Google, falta el correo o no está verificado, la cuenta ya es de cliente («Esta cuenta ya está registrada como cliente. Usa otro correo para tu negocio.») o está desactivada (RN-08). 401 sin token válido.
+
 ### Eliminar la cuenta del cliente (HU-C14, T18, Servia_BE#116)
 
 `DELETE /usuarios/yo` (solo clientes, sin cuerpo; el `uid` sale del token, RN-04) responde 204. Política confirmada por el PO: **solo se puede si el cliente no tiene reservas por atender**.

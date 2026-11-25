@@ -23,6 +23,7 @@ import { RegistroClienteDto } from './dto/registro-cliente.dto.js';
 import { RegistroNegocioDto } from './dto/registro-negocio.dto.js';
 import { RespuestaRegistroClienteDto } from './dto/respuesta-registro-cliente.dto.js';
 import { RespuestaRegistroNegocioDto } from './dto/respuesta-registro-negocio.dto.js';
+import { RespuestaNegocioGoogleDto } from './dto/respuesta-negocio-google.dto.js';
 import { RespuestaYoDto } from './dto/respuesta-yo.dto.js';
 
 @ApiTags('auth')
@@ -100,6 +101,31 @@ export class AuthController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<RespuestaYoDto> {
     return this.authService.asegurarPerfilGoogle(usuario);
+  }
+
+  @Post('google/negocio')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Registrar o iniciar sesión de un negocio con Google',
+    description:
+      'Sin cuerpo. La primera vez crea usuarios/{uid}, negocios/{uid} (perfilCompleto: false, visible: false) y el claim tipo: negocio, con el nombre de la cuenta de Google como nombre provisional del negocio. Las siguientes veces devuelve el mismo perfil sin tocar datos. Todo sale del ID token ya verificado (MVP-02, RN-08, RN-09, RN-10).',
+  })
+  @ApiOkResponse({
+    description:
+      'Perfil del negocio. nuevaCuenta indica si esta llamada lo creó.',
+    type: RespuestaNegocioGoogleDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: '401: Falta el token, o no es válido o ya venció.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      '403: El proveedor no es Google, falta el correo o no está verificado, la cuenta ya es de cliente o está desactivada (RN-08).',
+  })
+  async asegurarNegocioGoogle(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<RespuestaNegocioGoogleDto> {
+    return this.authService.asegurarNegocioGoogle(usuario);
   }
 
   @Get('yo')

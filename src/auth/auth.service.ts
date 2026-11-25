@@ -17,6 +17,7 @@ import type { RegistroClienteDto } from './dto/registro-cliente.dto.js';
 import type { RegistroNegocioDto } from './dto/registro-negocio.dto.js';
 import type { RespuestaRegistroClienteDto } from './dto/respuesta-registro-cliente.dto.js';
 import type { RespuestaRegistroNegocioDto } from './dto/respuesta-registro-negocio.dto.js';
+import type { RespuestaNegocioGoogleDto } from './dto/respuesta-negocio-google.dto.js';
 import type { RespuestaYoDto } from './dto/respuesta-yo.dto.js';
 
 export function normalizarPalabrasClave(texto?: string): string[] {
@@ -31,6 +32,58 @@ export function normalizarPalabrasClave(texto?: string): string[] {
     .map((p) => p.trim())
     .filter((p) => p.length > 0);
   return Array.from(new Set(palabras));
+}
+
+const NOMBRE_NEGOCIO_PROVISIONAL = 'Mi negocio';
+const MENSAJE_CUENTA_DESACTIVADA =
+  'La cuenta está desactivada y no puede usar el sistema.';
+
+/**
+ * Documentos que se crean al dar de alta una cuenta de negocio (MVP-02, RN-10):
+ * usuarios/{uid} y negocios/{uid}. Los comparten el registro con contraseña y
+ * el alta con Google para que ambos produzcan exactamente la misma forma.
+ */
+function documentosIniciales(datos: {
+  uid: string;
+  nombre: string;
+  correo: string;
+  telefono: string;
+}) {
+  const datosUsuario = {
+    tipo: 'negocio',
+    nombre: datos.nombre,
+    correo: datos.correo,
+    telefono: datos.telefono,
+    activo: true,
+    creadoEn: FieldValue.serverTimestamp(),
+    actualizadoEn: FieldValue.serverTimestamp(),
+  };
+
+  const datosNegocio = {
+    uidDueno: datos.uid,
+    nombre: datos.nombre,
+    telefono: datos.telefono,
+    correoContacto: datos.correo,
+    zonaHoraria: 'America/Mexico_City',
+    activo: true,
+    perfilCompleto: false,
+    visible: false,
+    aceptaReservas: true,
+    tieneHorario: false,
+    serviciosActivos: 0,
+    palabrasClave: normalizarPalabrasClave(datos.nombre),
+    creadoEn: FieldValue.serverTimestamp(),
+    actualizadoEn: FieldValue.serverTimestamp(),
+  };
+
+  return { datosUsuario, datosNegocio };
+}
+
+/** Lanza 403 si el perfil guardado está desactivado (RN-08). */
+function exigirCuentaActiva(datos: Record<string, unknown>): void {
+  if (datos.activo === false) {
+    throw new ForbiddenException(MENSAJE_CUENTA_DESACTIVADA);
+  }
 }
 
 @Injectable()
@@ -84,34 +137,12 @@ export class AuthService {
       await auth.setCustomUserClaims(uid, { tipo: 'negocio' });
 
       // 3. Preparar documentos para persistencia atómica en Firestore
-      const palabrasClave = normalizarPalabrasClave(nombreNormalizado);
-
-      const datosUsuario = {
-        tipo: 'negocio',
+      const { datosUsuario, datosNegocio } = documentosIniciales({
+        uid,
         nombre: nombreNormalizado,
         correo: correoNormalizado,
         telefono: telefonoNormalizado,
-        activo: true,
-        creadoEn: FieldValue.serverTimestamp(),
-        actualizadoEn: FieldValue.serverTimestamp(),
-      };
-
-      const datosNegocio = {
-        uidDueno: uid,
-        nombre: nombreNormalizado,
-        telefono: telefonoNormalizado,
-        correoContacto: correoNormalizado,
-        zonaHoraria: 'America/Mexico_City',
-        activo: true,
-        perfilCompleto: false,
-        visible: false,
-        aceptaReservas: true,
-        tieneHorario: false,
-        serviciosActivos: 0,
-        palabrasClave,
-        creadoEn: FieldValue.serverTimestamp(),
-        actualizadoEn: FieldValue.serverTimestamp(),
-      };
+      });
 
       const batch = db.batch();
       batch.set(db.collection('usuarios').doc(uid), datosUsuario);
@@ -264,11 +295,7 @@ export class AuthService {
 
     const datos = documento.data() ?? {};
 
-    if (datos.activo === false) {
-      throw new ForbiddenException(
-        'La cuenta está desactivada y no puede usar el sistema.',
-      );
-    }
+    exigirCuentaActiva(datos);
 
     const tipo = (datos.tipo ?? usuario.tipo) as TipoCuenta;
     const respuesta: RespuestaYoDto = {
@@ -318,11 +345,7 @@ export class AuthService {
 
     if (documento.exists) {
       const datos = documento.data() ?? {};
-      if (datos.activo === false) {
-        throw new ForbiddenException(
-          'La cuenta está desactivada y no puede usar el sistema.',
-        );
-      }
+      exigirCuentaActiva(datos);
       const tipo = (datos.tipo ?? usuario.tipo) as TipoCuenta | undefined;
       if (tipo !== 'cliente') {
         throw new ForbiddenException('Esta app es solo para clientes.');
@@ -358,5 +381,93 @@ export class AuthService {
       correo,
       tipo: 'cliente',
     };
+  }
+
+  /**
+   * Alta o inicio de sesión de un negocio con Google (POST /auth/google/negocio).
+   * Primera vez: crea usuarios/{uid} y negocios/{uid} en una transacción, con
+   * los mismos valores iniciales que el registro con contraseña, y fija el
+   * claim tipo: negocio. Después es idempotente. Los datos salen solo del ID
+   * token verificado por el guard (MVP-02, RN-08, RN-09, RN-10).
+   */
+  async asegurarNegocioGoogle(
+    usuario: UsuarioAutenticado,
+  ): Promise<RespuestaNegocioGoogleDto> {
+    if (usuario.proveedor !== 'google.com') {
+      throw new ForbiddenException(
+        'Esta ruta solo aplica a cuentas de Google.',
+      );
+    }
+    const correo = usuario.correo?.trim().toLowerCase();
+    if (!correo) {
+      throw new ForbiddenException(
+        'La cuenta de Google no trae un correo verificable.',
+      );
+    }
+    if (usuario.correoVerificado === false) {
+      throw new ForbiddenException('Necesitas verificar tu correo de Google.');
+    }
+
+    const db = this.firebase.firestore();
+    const refUsuario = db.collection('usuarios').doc(usuario.uid);
+    const refNegocio = db.collection('negocios').doc(usuario.uid);
+    const nombre = (usuario.nombre?.trim() || NOMBRE_NEGOCIO_PROVISIONAL).slice(
+      0,
+      100,
+    );
+
+    const resultado = await db.runTransaction(
+      async (transaccion): Promise<RespuestaNegocioGoogleDto> => {
+        const documento = await transaccion.get(refUsuario);
+
+        if (documento.exists) {
+          const datos = documento.data() ?? {};
+          exigirCuentaActiva(datos);
+          const tipo = (datos.tipo ?? usuario.tipo) as TipoCuenta | undefined;
+          if (tipo !== 'negocio') {
+            throw new ForbiddenException(
+              'Esta cuenta ya está registrada como cliente. Usa otro correo para tu negocio.',
+            );
+          }
+          return {
+            uid: usuario.uid,
+            nombre: (datos.nombre as string | undefined) ?? '',
+            correo: (datos.correo as string | undefined) ?? correo,
+            tipo: 'negocio',
+            negocioId: usuario.uid,
+            nuevaCuenta: false,
+          };
+        }
+
+        const { datosUsuario, datosNegocio } = documentosIniciales({
+          uid: usuario.uid,
+          nombre,
+          correo,
+          telefono: '',
+        });
+        transaccion.set(refUsuario, datosUsuario);
+        transaccion.set(refNegocio, datosNegocio);
+        return {
+          uid: usuario.uid,
+          nombre,
+          correo,
+          tipo: 'negocio',
+          negocioId: usuario.uid,
+          nuevaCuenta: true,
+        };
+      },
+    );
+
+    // El claim va después de confirmar los documentos. Si falla aquí, repetir
+    // la llamada lo fija: un token sin claim de negocio lo vuelve a pedir.
+    if (resultado.nuevaCuenta || usuario.tipo !== 'negocio') {
+      await this.firebase
+        .auth()
+        .setCustomUserClaims(usuario.uid, { tipo: 'negocio' });
+    }
+    if (resultado.nuevaCuenta) {
+      this.logger.log(`Negocio de Google creado para ${usuario.uid}`);
+    }
+    return resultado;
   }
 }
