@@ -17,6 +17,7 @@ import type { RegistroClienteDto } from './dto/registro-cliente.dto.js';
 import type { RegistroNegocioDto } from './dto/registro-negocio.dto.js';
 import type { RespuestaRegistroClienteDto } from './dto/respuesta-registro-cliente.dto.js';
 import type { RespuestaRegistroNegocioDto } from './dto/respuesta-registro-negocio.dto.js';
+import type { RespuestaNegocioGoogleDto } from './dto/respuesta-negocio-google.dto.js';
 import type { RespuestaYoDto } from './dto/respuesta-yo.dto.js';
 
 export function normalizarPalabrasClave(texto?: string): string[] {
@@ -33,6 +34,7 @@ export function normalizarPalabrasClave(texto?: string): string[] {
   return Array.from(new Set(palabras));
 }
 
+const NOMBRE_NEGOCIO_PROVISIONAL = 'Mi negocio';
 const MENSAJE_CUENTA_DESACTIVADA =
   'La cuenta está desactivada y no puede usar el sistema.';
 
@@ -379,5 +381,93 @@ export class AuthService {
       correo,
       tipo: 'cliente',
     };
+  }
+
+  /**
+   * Alta o inicio de sesión de un negocio con Google (POST /auth/google/negocio).
+   * Primera vez: crea usuarios/{uid} y negocios/{uid} en una transacción, con
+   * los mismos valores iniciales que el registro con contraseña, y fija el
+   * claim tipo: negocio. Después es idempotente. Los datos salen solo del ID
+   * token verificado por el guard (MVP-02, RN-08, RN-09, RN-10).
+   */
+  async asegurarNegocioGoogle(
+    usuario: UsuarioAutenticado,
+  ): Promise<RespuestaNegocioGoogleDto> {
+    if (usuario.proveedor !== 'google.com') {
+      throw new ForbiddenException(
+        'Esta ruta solo aplica a cuentas de Google.',
+      );
+    }
+    const correo = usuario.correo?.trim().toLowerCase();
+    if (!correo) {
+      throw new ForbiddenException(
+        'La cuenta de Google no trae un correo verificable.',
+      );
+    }
+    if (usuario.correoVerificado === false) {
+      throw new ForbiddenException('Necesitas verificar tu correo de Google.');
+    }
+
+    const db = this.firebase.firestore();
+    const refUsuario = db.collection('usuarios').doc(usuario.uid);
+    const refNegocio = db.collection('negocios').doc(usuario.uid);
+    const nombre = (usuario.nombre?.trim() || NOMBRE_NEGOCIO_PROVISIONAL).slice(
+      0,
+      100,
+    );
+
+    const resultado = await db.runTransaction(
+      async (transaccion): Promise<RespuestaNegocioGoogleDto> => {
+        const documento = await transaccion.get(refUsuario);
+
+        if (documento.exists) {
+          const datos = documento.data() ?? {};
+          exigirCuentaActiva(datos);
+          const tipo = (datos.tipo ?? usuario.tipo) as TipoCuenta | undefined;
+          if (tipo !== 'negocio') {
+            throw new ForbiddenException(
+              'Esta cuenta ya está registrada como cliente. Usa otro correo para tu negocio.',
+            );
+          }
+          return {
+            uid: usuario.uid,
+            nombre: (datos.nombre as string | undefined) ?? '',
+            correo: (datos.correo as string | undefined) ?? correo,
+            tipo: 'negocio',
+            negocioId: usuario.uid,
+            nuevaCuenta: false,
+          };
+        }
+
+        const { datosUsuario, datosNegocio } = documentosIniciales({
+          uid: usuario.uid,
+          nombre,
+          correo,
+          telefono: '',
+        });
+        transaccion.set(refUsuario, datosUsuario);
+        transaccion.set(refNegocio, datosNegocio);
+        return {
+          uid: usuario.uid,
+          nombre,
+          correo,
+          tipo: 'negocio',
+          negocioId: usuario.uid,
+          nuevaCuenta: true,
+        };
+      },
+    );
+
+    // El claim va después de confirmar los documentos. Si falla aquí, repetir
+    // la llamada lo fija: un token sin claim de negocio lo vuelve a pedir.
+    if (resultado.nuevaCuenta || usuario.tipo !== 'negocio') {
+      await this.firebase
+        .auth()
+        .setCustomUserClaims(usuario.uid, { tipo: 'negocio' });
+    }
+    if (resultado.nuevaCuenta) {
+      this.logger.log(`Negocio de Google creado para ${usuario.uid}`);
+    }
+    return resultado;
   }
 }
