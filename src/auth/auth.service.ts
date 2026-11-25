@@ -33,6 +33,57 @@ export function normalizarPalabrasClave(texto?: string): string[] {
   return Array.from(new Set(palabras));
 }
 
+const MENSAJE_CUENTA_DESACTIVADA =
+  'La cuenta está desactivada y no puede usar el sistema.';
+
+/**
+ * Documentos que se crean al dar de alta una cuenta de negocio (MVP-02, RN-10):
+ * usuarios/{uid} y negocios/{uid}. Los comparten el registro con contraseña y
+ * el alta con Google para que ambos produzcan exactamente la misma forma.
+ */
+function documentosIniciales(datos: {
+  uid: string;
+  nombre: string;
+  correo: string;
+  telefono: string;
+}) {
+  const datosUsuario = {
+    tipo: 'negocio',
+    nombre: datos.nombre,
+    correo: datos.correo,
+    telefono: datos.telefono,
+    activo: true,
+    creadoEn: FieldValue.serverTimestamp(),
+    actualizadoEn: FieldValue.serverTimestamp(),
+  };
+
+  const datosNegocio = {
+    uidDueno: datos.uid,
+    nombre: datos.nombre,
+    telefono: datos.telefono,
+    correoContacto: datos.correo,
+    zonaHoraria: 'America/Mexico_City',
+    activo: true,
+    perfilCompleto: false,
+    visible: false,
+    aceptaReservas: true,
+    tieneHorario: false,
+    serviciosActivos: 0,
+    palabrasClave: normalizarPalabrasClave(datos.nombre),
+    creadoEn: FieldValue.serverTimestamp(),
+    actualizadoEn: FieldValue.serverTimestamp(),
+  };
+
+  return { datosUsuario, datosNegocio };
+}
+
+/** Lanza 403 si el perfil guardado está desactivado (RN-08). */
+function exigirCuentaActiva(datos: Record<string, unknown>): void {
+  if (datos.activo === false) {
+    throw new ForbiddenException(MENSAJE_CUENTA_DESACTIVADA);
+  }
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -84,34 +135,12 @@ export class AuthService {
       await auth.setCustomUserClaims(uid, { tipo: 'negocio' });
 
       // 3. Preparar documentos para persistencia atómica en Firestore
-      const palabrasClave = normalizarPalabrasClave(nombreNormalizado);
-
-      const datosUsuario = {
-        tipo: 'negocio',
+      const { datosUsuario, datosNegocio } = documentosIniciales({
+        uid,
         nombre: nombreNormalizado,
         correo: correoNormalizado,
         telefono: telefonoNormalizado,
-        activo: true,
-        creadoEn: FieldValue.serverTimestamp(),
-        actualizadoEn: FieldValue.serverTimestamp(),
-      };
-
-      const datosNegocio = {
-        uidDueno: uid,
-        nombre: nombreNormalizado,
-        telefono: telefonoNormalizado,
-        correoContacto: correoNormalizado,
-        zonaHoraria: 'America/Mexico_City',
-        activo: true,
-        perfilCompleto: false,
-        visible: false,
-        aceptaReservas: true,
-        tieneHorario: false,
-        serviciosActivos: 0,
-        palabrasClave,
-        creadoEn: FieldValue.serverTimestamp(),
-        actualizadoEn: FieldValue.serverTimestamp(),
-      };
+      });
 
       const batch = db.batch();
       batch.set(db.collection('usuarios').doc(uid), datosUsuario);
@@ -264,11 +293,7 @@ export class AuthService {
 
     const datos = documento.data() ?? {};
 
-    if (datos.activo === false) {
-      throw new ForbiddenException(
-        'La cuenta está desactivada y no puede usar el sistema.',
-      );
-    }
+    exigirCuentaActiva(datos);
 
     const tipo = (datos.tipo ?? usuario.tipo) as TipoCuenta;
     const respuesta: RespuestaYoDto = {
@@ -318,11 +343,7 @@ export class AuthService {
 
     if (documento.exists) {
       const datos = documento.data() ?? {};
-      if (datos.activo === false) {
-        throw new ForbiddenException(
-          'La cuenta está desactivada y no puede usar el sistema.',
-        );
-      }
+      exigirCuentaActiva(datos);
       const tipo = (datos.tipo ?? usuario.tipo) as TipoCuenta | undefined;
       if (tipo !== 'cliente') {
         throw new ForbiddenException('Esta app es solo para clientes.');
